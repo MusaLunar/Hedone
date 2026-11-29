@@ -10,8 +10,10 @@ import 'package:hedone/domain/models/comic_source.dart';
 import 'package:hedone/ui/features/library/jm_batch_import_screen.dart';
 import 'package:hedone/ui/features/library/library_screen.dart';
 import 'package:hedone/ui/prism/prism_navigation_dock.dart';
+import 'package:hedone/ui/prism/prism_segmented_control.dart';
 import 'package:hedone/ui/prism/prism_sidebar.dart';
 import 'package:hedone/ui/prism/prism_theme_preview.dart';
+import 'package:hedone/ui/widgets/comic_grid_layout.dart';
 
 void main() {
   testWidgets('HedoneApp renders Prism UI shell and settings previews', (tester) async {
@@ -22,28 +24,39 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Hedone'), findsWidgets);
-    expect(find.text('双源聚合'), findsOneWidget);
+    expect(find.text('多源聚合'), findsOneWidget);
     expect(find.text('JMComic'), findsOneWidget);
+    expect(find.text('Bika'), findsOneWidget);
     expect(find.text('E-Hentai'), findsOneWidget);
     expect(find.byType(PrismNavigationDock), findsOneWidget);
 
-    // Switch to Settings destination and verify FlClash/Prism theme controls render
+    // Switch to Settings destination and verify categorized settings + Appearance secondary page
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
 
     expect(find.text('设置与账号'), findsOneWidget);
+    expect(find.text('外观与排版'), findsOneWidget);
+    expect(find.text('阅读器与历史'), findsOneWidget);
     expect(find.text('JMComic 专线与账号'), findsOneWidget);
+    expect(find.text('哔咔漫画 (Bika) 与账号'), findsOneWidget);
     expect(find.text('E-Hentai / ExHentai 与标签汉化'), findsOneWidget);
+    expect(find.text('网络代理与缓存'), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.byType(PrismThemeModePicker),
-      300,
-      scrollable: find.byType(Scrollable).last,
-    );
+    await tester.tap(find.text('外观与排版'));
     await tester.pumpAndSettle();
 
     expect(find.byType(PrismThemeModePicker), findsOneWidget);
     expect(find.text('对比度档位'), findsOneWidget);
+    expect(find.text('网格排版列数'), findsOneWidget);
+    expect(find.text('2 列'), findsOneWidget);
+    expect(find.text('5 列'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('悬浮胶囊导航栏'),
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('悬浮胶囊导航栏'), findsOneWidget);
   });
 
@@ -328,6 +341,138 @@ void main() {
     await tester.tap(find.byTooltip('同步云端收藏'));
     await tester.pumpAndSettle();
     expect(favRequests, 2);
+  });
+
+  testWidgets('PrismSegmentedControl responds on the very first tap without dropping gesture', (tester) async {
+    var selected = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => PrismSegmentedControl<int>(
+              value: selected,
+              onChanged: (v) => setState(() => selected = v),
+              segments: const [(0, '第一项'), (1, '第二项')],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // A single tap must immediately trigger onChanged even starting from idle scale == 1.0
+    await tester.tap(find.text('第二项'));
+    await tester.pumpAndSettle();
+    expect(selected, 1);
+
+    await tester.tap(find.text('第一项'));
+    await tester.pumpAndSettle();
+    expect(selected, 0);
+  });
+
+  test('Grid column settings support 2 to 5 columns and auto fallback', () async {
+    final deps = await AppDependencies.create(inMemoryOnly: true);
+    addTearDown(deps.dispose);
+
+    expect(deps.store.gridColumns, 0);
+    expect(buildComicGridDelegate(0), isA<SliverGridDelegateWithMaxCrossAxisExtent>());
+
+    for (final cols in [2, 3, 4, 5]) {
+      await deps.store.setGridColumns(cols);
+      expect(deps.store.gridColumns, cols);
+      final delegate = buildComicGridDelegate(cols);
+      expect(delegate, isA<SliverGridDelegateWithFixedCrossAxisCount>());
+      expect((delegate as SliverGridDelegateWithFixedCrossAxisCount).crossAxisCount, cols);
+    }
+
+    await deps.store.setGridColumns(99);
+    expect(deps.store.gridColumns, 0);
+  });
+
+  testWidgets('Clicking a tag in ComicDetailScreen navigates back and auto-searches once', (tester) async {
+    final deps = await AppDependencies.create(inMemoryOnly: true);
+    addTearDown(deps.dispose);
+    await deps.store.setExploreScope(SourceScope.ehentai);
+
+    final searchedQueries = <String>[];
+    deps.httpClient.dio.httpClientAdapter = _FakeHttpAdapter((options, _) async {
+      final url = options.uri.toString();
+      if (url.contains('/g/3100001/abcdef1234/')) {
+        return ResponseBody.fromString(
+          '''
+          <html><body>
+            <h1 id="gn">Tag Search Comic</h1>
+            <div id="gdc"><div class="cs">Doujinshi</div></div>
+            <div id="taglist"><table>
+              <tr><td>female:</td><td><div>maid</div></td></tr>
+            </table></div>
+          </body></html>
+          ''',
+          200,
+          headers: {Headers.contentTypeHeader: ['text/html; charset=utf-8']},
+        );
+      }
+      if (options.uri.queryParameters.containsKey('f_search')) {
+        searchedQueries.add(options.uri.queryParameters['f_search']!);
+        return ResponseBody.fromString(
+          '''
+          <html><body>
+            <table class="itg gltc"><tbody>
+              <tr>
+                <td class="gl1c glcat"><div class="cn">Doujinshi</div></td>
+                <td class="gl2c"><div class="glthumb"><div><img src="" /></div></div></td>
+                <td class="gl3c glname">
+                  <a href="https://e-hentai.org/g/3500001/0123456789/">
+                    <div class="glink">Maid Search Hit</div>
+                  </a>
+                </td>
+              </tr>
+            </tbody></table>
+          </body></html>
+          ''',
+          200,
+          headers: {Headers.contentTypeHeader: ['text/html; charset=utf-8']},
+        );
+      }
+      return ResponseBody.fromString(
+        '''
+        <html><body>
+          <table class="itg gltc"><tbody>
+            <tr>
+              <td class="gl1c glcat"><div class="cn">Doujinshi</div></td>
+              <td class="gl2c"><div class="glthumb"><div><img src="" /></div></div></td>
+              <td class="gl3c glname">
+                <a href="https://e-hentai.org/g/3100001/abcdef1234/">
+                  <div class="glink">Tag Search Comic</div>
+                </a>
+              </td>
+            </tr>
+          </tbody></table>
+        </body></html>
+        ''',
+        200,
+        headers: {Headers.contentTypeHeader: ['text/html; charset=utf-8']},
+      );
+    });
+
+    await tester.pumpWidget(HedoneApp(deps: deps));
+    await tester.pumpAndSettle();
+
+    // Open ComicDetailScreen from Explore -> tap tag -> automatically switches to Search & renders hits
+    await tester.tap(find.text('Tag Search Comic'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('女仆 (maid)'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('女仆 (maid)'));
+    await tester.pumpAndSettle();
+
+    expect(searchedQueries, [r'female:maid$']);
+    expect(find.text('Maid Search Hit'), findsOneWidget);
   });
 }
 

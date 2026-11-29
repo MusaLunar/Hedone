@@ -213,7 +213,7 @@ class _MiniScreen extends StatelessWidget {
       child: Stack(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(7, 7, 7, 18),
+            padding: const EdgeInsetsDirectional.fromSTEB(7, 7, 7, 18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -225,7 +225,7 @@ class _MiniScreen extends StatelessWidget {
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Align(
-                    alignment: Alignment.centerLeft,
+                    alignment: AlignmentDirectional.centerStart,
                     child: Container(
                       width: 24,
                       height: 8,
@@ -299,9 +299,9 @@ class _MiniScreen extends StatelessWidget {
             ),
           ),
           // Mini Floating Capsule Dock or Docked Bar
-          Positioned(
-            left: floatingNavBar ? 8 : 0,
-            right: floatingNavBar ? 8 : 0,
+          PositionedDirectional(
+            start: floatingNavBar ? 8 : 0,
+            end: floatingNavBar ? 8 : 0,
             bottom: floatingNavBar ? 5 : 0,
             child: Container(
               height: floatingNavBar ? 12 : 14,

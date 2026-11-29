@@ -3,29 +3,21 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
-/// Ported motion tokens & physics from FlClash / `prism_ui/lib/motion.dart`.
-const Duration fadeTabDuration = Duration(milliseconds: 220);
-const Curve fadeTabCurve = Curves.easeInOut;
+import '../../core/theme/md3_tokens.dart';
+
+/// Ported motion tokens & physics from FlClash / `prism_ui/lib/motion.dart`,
+/// wired strictly to `MD3Duration`, `MD3Easing`, and `MD3Spring`.
+final Duration fadeTabDuration = MD3Duration.medium1;
+final Curve fadeTabCurve = MD3Easing.standard;
 
 /// iOS / FlClash droplet spring used for the floating navigation dock lens.
-final SpringDescription dropletSpring = SpringDescription.withDampingRatio(
-  mass: 1,
-  stiffness: 165,
-  ratio: 0.8,
-);
+final SpringDescription dropletSpring = MD3Spring.droplet;
 
 /// Snappy spring used for tactile elastic press feedback.
-final SpringDescription elasticPressSpring = SpringDescription.withDampingRatio(
-  mass: 1,
-  stiffness: 520,
-  ratio: 0.72,
-);
+final SpringDescription elasticPressSpring = MD3Spring.tactilePress;
 
 /// Critically damped spring matching `prism_ui/lib/page_transition.dart`.
-final SpringDescription prismRouteSpring =
-    SpringDescription.withDurationAndBounce(
-  duration: const Duration(milliseconds: 300),
-);
+final SpringDescription prismRouteSpring = MD3Spring.routeTransition;
 
 /// Plays [spring] over the first [seconds] of an animation, easing out the
 /// remaining residual so the curve still ends exactly at 1.
@@ -75,6 +67,7 @@ double riseAndFall(double time, double peak, double sharpness) {
 }
 
 /// Tactile spring scale press wrapper inspired by FlClash / `prism_ui`'s `ElasticPress`.
+/// Always wraps [child] in `Transform.scale` so first taps never get dropped.
 class PrismElasticPress extends StatefulWidget {
   const PrismElasticPress({
     super.key,
@@ -99,17 +92,15 @@ class _PrismElasticPressState extends State<PrismElasticPress>
   );
 
   void _animateTo(double target) {
-    if (!widget.enabled || MediaQuery.disableAnimationsOf(context)) {
+    if (!widget.enabled) {
       _controller.value = 1.0;
       return;
     }
-    _controller.animateWith(
-      SpringSimulation(
-        elasticPressSpring,
-        _controller.value,
-        target,
-        _controller.velocity,
-      ),
+    MD3Motion.runSpring(
+      _controller,
+      context,
+      target: target,
+      spring: elasticPressSpring,
     );
   }
 
@@ -130,9 +121,6 @@ class _PrismElasticPressState extends State<PrismElasticPress>
         animation: _controller,
         builder: (context, child) {
           final scale = _controller.value.clamp(0.88, 1.04);
-          if ((scale - 1.0).abs() < 0.0005) {
-            return child!;
-          }
           return Transform.scale(
             scale: scale,
             child: child,
@@ -166,12 +154,12 @@ class PrismPageTransitionsBuilder extends PageTransitionsBuilder {
     final primary = CurvedAnimation(
       parent: animation,
       curve: _curve,
-      reverseCurve: Curves.easeInCubic,
+      reverseCurve: MD3Easing.emphasizedAccelerate,
     );
     final secondary = CurvedAnimation(
       parent: secondaryAnimation,
       curve: _curve,
-      reverseCurve: Curves.easeOutCubic,
+      reverseCurve: MD3Easing.emphasizedDecelerate,
     );
 
     return AnimatedBuilder(

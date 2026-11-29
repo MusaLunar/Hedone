@@ -59,6 +59,28 @@ class EhApiService {
     };
   }
 
+  Map<String, String> buildImageHeaders(
+    String url, {
+    bool? useExHentai,
+    String? referer,
+  }) {
+    final isEx = useExHentai ?? _store.ehUseExHentai;
+    final origin = EhUrl.host(isEx);
+    final host = (Uri.tryParse(url.trim())?.host ?? '').toLowerCase();
+    final isEhHost =
+        host == 'e-hentai.org' ||
+        host.endsWith('.e-hentai.org') ||
+        host == 'exhentai.org' ||
+        host.endsWith('.exhentai.org');
+    return {
+      'User-Agent': userAgent,
+      'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      'Accept-Language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+      'Referer': referer ?? '$origin/',
+      if (isEhHost) 'Cookie': buildCookieHeader(forExHentai: isEx),
+    };
+  }
+
   Future<String> getHtml(
     String url, {
     bool? useExHentai,

@@ -43,6 +43,16 @@ class EhLoginResult {
   final String? errorMessage;
 }
 
+class EhAddFavInfo {
+  const EhAddFavInfo({
+    required this.folders,
+    this.selectedFavCat,
+  });
+
+  final List<CloudFavoriteFolder> folders;
+  final String? selectedFavCat;
+}
+
 /// HTML and JSON parsers for E-Hentai / ExHentai pages matching `Ehviewer_CN_SXJ`.
 class EhParser {
   static final RegExp _galleryUrlRegex = RegExp(
@@ -183,6 +193,60 @@ class EhParser {
       nextCursor: listResult.nextCursor,
       totalText: listResult.totalText,
     );
+  }
+
+  /// Parses `/gallerypopups.php?gid=...&t=...&act=addfav` HTML into the 10 favcats + current selection.
+  static EhAddFavInfo parseAddFavPopup(String html) {
+    checkCommonErrors(html);
+    if (html.contains('This page requires you to log on.</p>')) {
+      throw const EhParseException('需要先登录 E-Hentai 账号（Cookie 无效或已过期）');
+    }
+
+    final doc = html_parser.parse(html);
+    final radios = doc.querySelectorAll('input[name="favcat"]');
+    final folders = <CloudFavoriteFolder>[];
+    final seen = <String>{};
+    String? selectedFavCat;
+
+    for (final radio in radios) {
+      final val = (radio.attributes['value'] ?? '').trim();
+      final idx = int.tryParse(val);
+      if (idx == null || idx < 0 || idx > 9 || !seen.add(val)) continue;
+      if (radio.attributes.containsKey('checked')) {
+        selectedFavCat = val;
+      }
+
+      var name = '';
+      final id = radio.attributes['id'] ?? '';
+      if (id.isNotEmpty) {
+        name = doc.querySelector('label[for="$id"]')?.text.trim() ?? '';
+      }
+      if (name.isEmpty) {
+        final parent = radio.parent;
+        if (parent != null) {
+          final texts = parent.nodes
+              .map((n) => n.text?.trim() ?? '')
+              .where((t) => t.isNotEmpty)
+              .toList();
+          name = texts.isNotEmpty ? texts.last : parent.text.trim();
+        }
+      }
+
+      folders.add(
+        CloudFavoriteFolder(
+          id: val,
+          name: name.isNotEmpty ? name : 'Favorites $val',
+        ),
+      );
+    }
+
+    if (folders.isEmpty) {
+      for (var i = 0; i < 10; i++) {
+        folders.add(CloudFavoriteFolder(id: '$i', name: 'Favorites $i'));
+      }
+    }
+
+    return EhAddFavInfo(folders: folders, selectedFavCat: selectedFavCat);
   }
 
   static ComicSummary? _parseGalleryRow(

@@ -12,28 +12,32 @@ import '../../core/utils/jm_image_descrambler.dart';
 import '../../domain/models/comic_item.dart';
 import '../../domain/models/comic_source.dart';
 import '../../domain/models/download_task.dart';
+import '../bika/bika_repository.dart';
 import '../ehentai/eh_api_service.dart';
 import '../ehentai/eh_repository.dart';
 import '../jmcomic/jm_repository.dart';
 
-/// Multi-threaded offline comic downloader for JMComic & E-Hentai.
+/// Multi-threaded offline comic downloader for JMComic, Bika, & E-Hentai.
 /// Automatically descrambles JMComic slices in background isolates before saving.
 class DownloadService extends ChangeNotifier {
   DownloadService({
     required LocalStore store,
     required AppHttpClient httpClient,
     required JmRepository jmRepo,
+    required BikaRepository bikaRepo,
     required EhRepository ehRepo,
     required EhApiService ehApi,
   }) : _store = store,
        _http = httpClient,
        _jmRepo = jmRepo,
+       _bikaRepo = bikaRepo,
        _ehRepo = ehRepo,
        _ehApi = ehApi;
 
   final LocalStore _store;
   final AppHttpClient _http;
   final JmRepository _jmRepo;
+  final BikaRepository _bikaRepo;
   final EhRepository _ehRepo;
   final EhApiService _ehApi;
 
@@ -145,6 +149,54 @@ class DownloadService extends ChangeNotifier {
     unawaited(_runTask(taskId));
   }
 
+  Future<void> enqueueBikaChapter({
+    required ComicSummary summary,
+    required ComicChapter chapter,
+  }) async {
+    final taskId = '${ComicSource.bika.name}:${summary.id}:${chapter.id}';
+    final existing = _store.findDownloadTask(taskId);
+    if (existing != null && existing.status == DownloadStatus.completed) {
+      return;
+    }
+
+    final order = int.tryParse(chapter.sort) ?? (chapter.index + 1);
+    final rawPages = await _bikaRepo.fetchChapterPages(
+      comicId: summary.id,
+      order: order,
+    );
+    final dir = await _taskDirectory(ComicSource.bika, summary.id, chapter.id);
+
+    final pages = rawPages.map((pg) {
+      final padded = pg.pageNumber.toString().padLeft(4, '0');
+      final url = pg.imageUrl ?? '';
+      final ext = url.toLowerCase().contains('.png')
+          ? 'png'
+          : (url.toLowerCase().contains('.gif') ? 'gif' : 'jpg');
+      return DownloadPageAsset(
+        pageNumber: pg.pageNumber,
+        imageUrl: url,
+        localPath: p.join(dir.path, '$padded.$ext'),
+      );
+    }).toList();
+
+    final task = DownloadTask(
+      id: taskId,
+      source: ComicSource.bika,
+      summary: summary,
+      chapterId: chapter.id,
+      chapterTitle: chapter.title,
+      scrambleId: 0,
+      status: DownloadStatus.queued,
+      downloadedCount: 0,
+      totalCount: pages.length,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      pages: pages,
+    );
+
+    await _store.upsertDownloadTask(task);
+    unawaited(_runTask(taskId));
+  }
+
   Future<void> pauseTask(String taskId) async {
     _cancelTokens[taskId]?.cancel('Paused by user');
     _cancelTokens.remove(taskId);
@@ -194,20 +246,27 @@ class DownloadService extends ChangeNotifier {
       };
       String? showKey;
 
-      if (task.source == ComicSource.ehentai) {
-        await _runEhDownloads(
-          task: task,
-          pages: mutablePages,
-          previewTokenCache: previewTokenCache,
-          showKey: showKey,
-          cancelToken: cancelToken,
-        );
-      } else {
-        await _runJmDownloads(
-          task: task,
-          pages: mutablePages,
-          cancelToken: cancelToken,
-        );
+      switch (task.source) {
+        case ComicSource.ehentai:
+          await _runEhDownloads(
+            task: task,
+            pages: mutablePages,
+            previewTokenCache: previewTokenCache,
+            showKey: showKey,
+            cancelToken: cancelToken,
+          );
+        case ComicSource.jmcomic:
+          await _runJmDownloads(
+            task: task,
+            pages: mutablePages,
+            cancelToken: cancelToken,
+          );
+        case ComicSource.bika:
+          await _runBikaDownloads(
+            task: task,
+            pages: mutablePages,
+            cancelToken: cancelToken,
+          );
       }
 
       if (cancelToken.isCancelled) return;
@@ -372,5 +431,50 @@ class DownloadService extends ChangeNotifier {
         ),
       );
     }
+  }
+
+  Future<void> _runBikaDownloads({
+    required DownloadTask task,
+    required List<DownloadPageAsset> pages,
+    required CancelToken cancelToken,
+  }) async {
+    var cursor = 0;
+    const workerCount = 3;
+
+    Future<void> worker() async {
+      while (!cancelToken.isCancelled) {
+        final idx = cursor++;
+        if (idx >= pages.length) break;
+        final page = pages[idx];
+        if (page.completed && await File(page.localPath).exists()) {
+          continue;
+        }
+        final url = page.imageUrl ?? '';
+        if (url.isEmpty) continue;
+
+        final resp = await _http.getWithRetry<List<int>>(
+          url,
+          cancelToken: cancelToken,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        final bytes = Uint8List.fromList(resp.data ?? const []);
+        if (bytes.isEmpty) {
+          throw StateError('第 ${page.pageNumber} 页下载为空');
+        }
+        await File(page.localPath).writeAsBytes(bytes, flush: true);
+        pages[idx] = page.copyWith(completed: true);
+
+        final done = pages.where((e) => e.completed).length;
+        await _store.upsertDownloadTask(
+          task.copyWith(
+            status: DownloadStatus.downloading,
+            downloadedCount: done,
+            pages: List<DownloadPageAsset>.from(pages),
+          ),
+        );
+      }
+    }
+
+    await Future.wait(List.generate(workerCount, (_) => worker()));
   }
 }

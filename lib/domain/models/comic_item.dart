@@ -379,9 +379,24 @@ class JmPromoteSection {
     required this.id,
     required this.title,
     required this.items,
+    this.type = 'promote',
+    this.slug = '',
+    this.filterVal = '',
   });
 
   final String id;
   final String title;
   final List<ComicSummary> items;
+  final String type;
+  final String slug;
+  final String filterVal;
+
+  bool get isSerialization =>
+      id == '26' || title.contains('连载') || title.contains('連載');
+
+  bool get isCategorySection =>
+      type.contains('category_id') && slug.isNotEmpty;
+
+  bool get canOpenMore =>
+      isSerialization || isCategorySection || id.isNotEmpty;
 }

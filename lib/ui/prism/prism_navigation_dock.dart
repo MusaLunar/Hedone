@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/theme/md3_tokens.dart';
+import 'aura_components.dart';
 import 'prism_motion.dart';
 
 /// Propagates the extra bottom padding needed by scrollable views to clear the
@@ -88,7 +90,7 @@ class _PrismNavigationDockState extends State<PrismNavigationDock>
   );
   late final AnimationController _liftController = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 180),
+    duration: MD3Duration.short4,
   );
 
   bool _dragging = false;
@@ -224,6 +226,141 @@ class _PrismNavigationDockState extends State<PrismNavigationDock>
         ? cs.primary.withValues(alpha: 0.36)
         : Colors.white.withValues(alpha: 0.85);
 
+    final trackWidget = Padding(
+      padding: const EdgeInsets.all(PrismNavigationDock.barPadding),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth <= 0 ||
+              constraints.maxHeight <= 0 ||
+              count == 0) {
+            return const SizedBox.shrink();
+          }
+          final trackWidth = constraints.maxWidth;
+          final trackHeight = constraints.maxHeight;
+          final itemWidth = trackWidth / count;
+
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: (d) => _handleDragStart(d, trackWidth),
+            onHorizontalDragUpdate: (d) => _handleDragUpdate(d, trackWidth),
+            onHorizontalDragEnd: (d) => _handleDragEnd(d, trackWidth),
+            onHorizontalDragCancel: _handleDragCancel,
+            child: AnimatedBuilder(
+              animation: Listenable.merge([
+                _lensController,
+                _liftController,
+              ]),
+              builder: (context, _) {
+                final lensPos = _lensController.value;
+                final lift = _liftController.value;
+                final velocity = _lensController.velocity.abs();
+                final stretch = (velocity / 20.0)
+                    .clamp(0.0, PrismNavigationDock._jellyMaxStretch);
+                final squash = stretch *
+                    (PrismNavigationDock._jellyMaxSquash /
+                        PrismNavigationDock._jellyMaxStretch);
+
+                final lensWidth =
+                    (itemWidth * (1.0 + stretch + 0.06 * lift))
+                        .clamp(itemWidth * 0.85, trackWidth);
+                final lensHeight =
+                    (trackHeight * (1.0 - squash + 0.04 * lift))
+                        .clamp(trackHeight * 0.80, trackHeight);
+
+                final centerX = (lensPos + 0.5) * itemWidth;
+                final lensLeft = (centerX - lensWidth / 2).clamp(
+                  0.0,
+                  (trackWidth - lensWidth).clamp(0.0, trackWidth),
+                );
+                final lensTop = (trackHeight - lensHeight) / 2;
+
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // Sliding Liquid-Glass Selection Lens (RepaintBoundary isolated)
+                    PositionedDirectional(
+                      start: lensLeft,
+                      top: lensTop,
+                      width: lensWidth,
+                      height: lensHeight,
+                      child: RepaintBoundary(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: lensFill,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: lensRim,
+                              width: 0.9,
+                            ),
+                            boxShadow: lift > 0.02
+                                ? [
+                                    BoxShadow(
+                                      color: cs.primary.withValues(
+                                        alpha: 0.18 * lift,
+                                      ),
+                                      blurRadius: 12 * lift,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Destinations Row (no duplicated Icons/Text for a11y & test clarity)
+                    Row(
+                      children: [
+                        for (var i = 0; i < count; i++)
+                          _DockItem(
+                            destination: widget.destinations[i],
+                            focus: (1.0 - (lensPos - i).abs())
+                                .clamp(0.0, 1.0),
+                            lift: lift,
+                            magnify: PrismNavigationDock._lensMagnify,
+                            selected: i == widget.selectedIndex,
+                            onTapDown: () => _setLift(true),
+                            onTapCancel: () => _setLift(false),
+                            onTap: () {
+                              _setLift(false);
+                              if (i != widget.selectedIndex) {
+                                HapticFeedback.selectionClick();
+                                widget.onSelected(i);
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+
+    final useGlass = GlassBudgetScope.canUseGlass(context);
+    final capsule = DecoratedBox(
+      decoration: BoxDecoration(
+        color: glassFill,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: isDark ? borderTop : borderBottom,
+          width: 0.9,
+        ),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            borderTop.withValues(alpha: isDark ? 0.14 : 0.55),
+            Colors.transparent,
+            borderBottom.withValues(alpha: isDark ? 0.08 : 0.12),
+          ],
+          stops: const [0.0, 0.45, 1.0],
+        ),
+      ),
+      child: trackWidget,
+    );
+
     return ConstrainedBox(
       constraints: BoxConstraints(
         maxWidth: widget.maxWidth,
@@ -248,140 +385,14 @@ class _PrismNavigationDockState extends State<PrismNavigationDock>
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(999),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: glassFill,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: isDark ? borderTop : borderBottom,
-                  width: 0.9,
-                ),
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    borderTop.withValues(alpha: isDark ? 0.14 : 0.55),
-                    Colors.transparent,
-                    borderBottom.withValues(alpha: isDark ? 0.08 : 0.12),
-                  ],
-                  stops: const [0.0, 0.45, 1.0],
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(PrismNavigationDock.barPadding),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    if (constraints.maxWidth <= 0 ||
-                        constraints.maxHeight <= 0 ||
-                        count == 0) {
-                      return const SizedBox.shrink();
-                    }
-                    final trackWidth = constraints.maxWidth;
-                    final trackHeight = constraints.maxHeight;
-                    final itemWidth = trackWidth / count;
-
-                    return GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onHorizontalDragStart: (d) =>
-                          _handleDragStart(d, trackWidth),
-                      onHorizontalDragUpdate: (d) =>
-                          _handleDragUpdate(d, trackWidth),
-                      onHorizontalDragEnd: (d) => _handleDragEnd(d, trackWidth),
-                      onHorizontalDragCancel: _handleDragCancel,
-                      child: AnimatedBuilder(
-                        animation: Listenable.merge([
-                          _lensController,
-                          _liftController,
-                        ]),
-                        builder: (context, _) {
-                          final lensPos = _lensController.value;
-                          final lift = _liftController.value;
-                          final velocity = _lensController.velocity.abs();
-                          final stretch = (velocity / 20.0)
-                              .clamp(0.0, PrismNavigationDock._jellyMaxStretch);
-                          final squash = stretch *
-                              (PrismNavigationDock._jellyMaxSquash /
-                                  PrismNavigationDock._jellyMaxStretch);
-
-                          final lensWidth =
-                              (itemWidth * (1.0 + stretch + 0.06 * lift))
-                                  .clamp(itemWidth * 0.85, trackWidth);
-                          final lensHeight =
-                              (trackHeight * (1.0 - squash + 0.04 * lift))
-                                  .clamp(trackHeight * 0.80, trackHeight);
-
-                          final centerX = (lensPos + 0.5) * itemWidth;
-                          final lensLeft = (centerX - lensWidth / 2).clamp(
-                            0.0,
-                            (trackWidth - lensWidth).clamp(0.0, trackWidth),
-                          );
-                          final lensTop = (trackHeight - lensHeight) / 2;
-
-                          return Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              // Sliding Liquid-Glass Selection Lens
-                              Positioned(
-                                left: lensLeft,
-                                top: lensTop,
-                                width: lensWidth,
-                                height: lensHeight,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: lensFill,
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
-                                      color: lensRim,
-                                      width: 0.9,
-                                    ),
-                                    boxShadow: lift > 0.02
-                                        ? [
-                                            BoxShadow(
-                                              color: cs.primary.withValues(
-                                                alpha: 0.18 * lift,
-                                              ),
-                                              blurRadius: 12 * lift,
-                                            ),
-                                          ]
-                                        : null,
-                                  ),
-                                ),
-                              ),
-                              // Destinations Row (no duplicated Icons/Text for a11y & test clarity)
-                              Row(
-                                children: [
-                                  for (var i = 0; i < count; i++)
-                                    _DockItem(
-                                      destination: widget.destinations[i],
-                                      focus: (1.0 - (lensPos - i).abs())
-                                          .clamp(0.0, 1.0),
-                                      lift: lift,
-                                      magnify: PrismNavigationDock._lensMagnify,
-                                      selected: i == widget.selectedIndex,
-                                      onTapDown: () => _setLift(true),
-                                      onTapCancel: () => _setLift(false),
-                                      onTap: () {
-                                        _setLift(false);
-                                        if (i != widget.selectedIndex) {
-                                          HapticFeedback.selectionClick();
-                                          widget.onSelected(i);
-                                        }
-                                      },
-                                    ),
-                                ],
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
+          child: useGlass
+              ? RepaintBoundary(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                    child: GlassBudgetDepthIncrement(child: capsule),
+                  ),
+                )
+              : capsule,
         ),
       ),
     );
@@ -458,9 +469,7 @@ class _DockItem extends StatelessWidget {
           onTapCancel: onTapCancel,
           onTap: onTap,
           child: Center(
-            child: (scale - 1.0).abs() < 0.0005
-                ? content
-                : Transform.scale(scale: scale, child: content),
+            child: Transform.scale(scale: scale, child: content),
           ),
         ),
       ),
@@ -499,6 +508,20 @@ class PrismGlassActionOrb extends StatelessWidget {
         ? Colors.white.withValues(alpha: 0.20)
         : cs.outlineVariant.withValues(alpha: 0.50);
 
+    final useGlass = GlassBudgetScope.canUseGlass(context);
+    final orbMaterial = Material(
+      color: glassFill,
+      surfaceTintColor: Colors.transparent,
+      shape: CircleBorder(
+        side: BorderSide(color: borderColor, width: 0.9),
+      ),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onPressed,
+        child: Center(child: icon),
+      ),
+    );
+
     return PrismElasticPress(
       scaleDown: 0.92,
       child: Tooltip(
@@ -518,20 +541,14 @@ class PrismGlassActionOrb extends StatelessWidget {
               ],
             ),
             child: ClipOval(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: Material(
-                  color: glassFill,
-                  shape: CircleBorder(
-                    side: BorderSide(color: borderColor, width: 0.9),
-                  ),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: onPressed,
-                    child: Center(child: icon),
-                  ),
-                ),
-              ),
+              child: useGlass
+                  ? RepaintBoundary(
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                        child: GlassBudgetDepthIncrement(child: orbMaterial),
+                      ),
+                    )
+                  : orbMaterial,
             ),
           ),
         ),

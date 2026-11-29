@@ -72,6 +72,10 @@ class JmRepository {
   Future<List<JmPromoteSection>> fetchPromote() async {
     await _api.ensureInitialized();
     final raw = await _api.get('promote');
+    return parsePromoteSections(raw);
+  }
+
+  List<JmPromoteSection> parsePromoteSections(dynamic raw) {
     if (raw is! List) return const [];
 
     final sections = <JmPromoteSection>[];
@@ -90,11 +94,46 @@ class JmRepository {
         JmPromoteSection(
           id: (map['id'] ?? '').toString(),
           title: (map['title'] ?? '精选推荐').toString(),
+          type: (map['type'] ?? 'promote').toString(),
+          slug: (map['slug'] ?? '').toString(),
+          filterVal: (map['filter_val'] ?? '').toString(),
           items: items,
         ),
       );
     }
     return sections;
+  }
+
+  Future<ComicListResult> fetchPromoteList({
+    required String promoteId,
+    int page = 0,
+  }) async {
+    await _api.ensureInitialized();
+    final raw = await _api.get(
+      'promote_list',
+      queryParameters: {
+        'id': promoteId,
+        'page': page,
+      },
+    );
+    return _parseComicList(raw);
+  }
+
+  Future<ComicListResult> fetchSerializationList({
+    String type = 'all',
+    required int date,
+    int page = 1,
+  }) async {
+    await _api.ensureInitialized();
+    final raw = await _api.get(
+      'serialization',
+      queryParameters: {
+        'type': type,
+        'date': date,
+        'page': page,
+      },
+    );
+    return _parseComicList(raw);
   }
 
   Future<ComicListResult> fetchLatest({int page = 1}) async {
@@ -509,14 +548,110 @@ class JmRepository {
     );
   }
 
-  Future<bool> toggleCloudFavorite(String comicId) async {
+  Future<List<CloudFavoriteFolder>> fetchCloudFavoriteFolders() async {
+    final res = await fetchCloudFavorites(page: 1, folderId: '0', sort: 'mr');
+    return res.folders;
+  }
+
+  /// Parses JMComic `POST favorite` response to accurately distinguish add vs remove.
+  static ({bool isFavorited, String message}) parseToggleFavoriteResponse(
+    dynamic raw,
+  ) {
+    if (raw is Map) {
+      final type = (raw['type'] ?? '').toString().toLowerCase().trim();
+      final msg = (raw['msg'] ?? '').toString().trim();
+      if (type == 'remove' || type == 'del') {
+        return (
+          isFavorited: false,
+          message: msg.isNotEmpty ? msg : '已从 JM 云端收藏移除',
+        );
+      }
+      if (type == 'add' || type == 'edit' || type == 'move') {
+        return (
+          isFavorited: true,
+          message: msg.isNotEmpty ? msg : '已加入 JM 云端收藏',
+        );
+      }
+      if (msg.contains('取消') || msg.contains('移除') || msg.contains('删除') || msg.contains('刪除')) {
+        return (isFavorited: false, message: msg);
+      }
+      final ok = raw['is_favorite'] == true || raw['status']?.toString() == 'ok';
+      return (
+        isFavorited: ok,
+        message: msg.isNotEmpty ? msg : (ok ? '已同步至 JM 云端收藏' : '操作失败'),
+      );
+    }
+    return (isFavorited: true, message: '已同步至 JM 云端收藏');
+  }
+
+  Future<({bool isFavorited, String message})> toggleCloudFavorite(
+    String comicId,
+  ) async {
     await _api.ensureInitialized();
     final raw = await _api.post('favorite', fields: {'aid': comicId});
+    return parseToggleFavoriteResponse(raw);
+  }
+
+  Future<String> moveCloudFavoriteToFolder({
+    required String comicId,
+    required String folderId,
+  }) async {
+    await _api.ensureInitialized();
+    final raw = await _api.post(
+      'favorite_folder',
+      fields: {
+        'type': 'move',
+        'folder_id': folderId,
+        'folder_name': '',
+        'aid': comicId,
+      },
+    );
     if (raw is Map) {
-      final status = raw['status']?.toString();
-      return status == 'ok' || raw['is_favorite'] == true;
+      final status = (raw['status'] ?? '').toString();
+      final msg = (raw['msg'] ?? '').toString().trim();
+      if (status.isNotEmpty && status != 'ok') {
+        throw JmApiException(msg.isNotEmpty ? msg : '移动收藏夹失败');
+      }
+      if (msg.isNotEmpty) return msg;
     }
-    return true;
+    return '已保存至云端收藏夹';
+  }
+
+  Future<({bool isFavorited, String message})> setCloudFavorite({
+    required String comicId,
+    required bool currentlyFavorited,
+    required String folderId,
+  }) async {
+    if (!currentlyFavorited) {
+      final res = await toggleCloudFavorite(comicId);
+      if (res.isFavorited && folderId.isNotEmpty && folderId != '0') {
+        final moveMsg = await moveCloudFavoriteToFolder(
+          comicId: comicId,
+          folderId: folderId,
+        );
+        return (isFavorited: true, message: moveMsg);
+      }
+      return res;
+    }
+    if (folderId.isNotEmpty) {
+      final moveMsg = await moveCloudFavoriteToFolder(
+        comicId: comicId,
+        folderId: folderId,
+      );
+      return (isFavorited: true, message: moveMsg);
+    }
+    return (isFavorited: true, message: '已在 JM 云端收藏中');
+  }
+
+  Future<({bool isFavorited, String message})> removeCloudFavorite(
+    String comicId,
+  ) async {
+    var res = await toggleCloudFavorite(comicId);
+    // If local state was stale and toggle added instead of removing, toggle once more.
+    if (res.isFavorited) {
+      res = await toggleCloudFavorite(comicId);
+    }
+    return res;
   }
 
   Future<void> sendComment(String comicId, String comment) async {

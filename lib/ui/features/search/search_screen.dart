@@ -2,25 +2,33 @@ import 'package:flutter/material.dart';
 
 import '../../../core/app_dependencies.dart';
 import '../../../core/theme/md3_tokens.dart';
+import '../../../data/bika/bika_repository.dart';
 import '../../../data/ehentai/eh_url.dart';
 import '../../../domain/models/comic_item.dart';
 import '../../../domain/models/comic_source.dart';
+import '../../prism/aura_components.dart';
 import '../../prism/prism_navigation_dock.dart';
 import '../../prism/prism_segmented_control.dart';
 import '../../widgets/async_state_view.dart';
 import '../../widgets/comic_card.dart';
+import '../../widgets/comic_grid_layout.dart';
+import '../../widgets/quick_settings_sheet.dart';
 import '../detail/comic_detail_screen.dart';
 import '../library/jm_batch_import_screen.dart';
+import '../settings/settings_screen.dart';
+import 'image_search_screen.dart';
 import 'search_view_model.dart';
 
 class SearchRequest {
   const SearchRequest({
-    required this.source,
+    this.source,
+    this.scope,
     required this.query,
     required this.token,
   });
 
-  final ComicSource source;
+  final ComicSource? source;
+  final SourceScope? scope;
   final String query;
   final int token;
 }
@@ -31,11 +39,15 @@ class SearchScreen extends StatefulWidget {
     required this.deps,
     this.externalRequest,
     required this.onSearchTag,
+    this.onSearchScope,
+    this.onOpenSettings,
   });
 
   final AppDependencies deps;
   final SearchRequest? externalRequest;
   final void Function(ComicSource source, String tagQuery) onSearchTag;
+  final void Function(SourceScope scope, String query)? onSearchScope;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -53,10 +65,14 @@ class _SearchScreenState extends State<SearchScreen>
     super.initState();
     _vm = SearchViewModel(deps: widget.deps);
     _textController = TextEditingController();
-    _discoveryTabController = TabController(length: 2, vsync: this);
+    _discoveryTabController = TabController(length: 3, vsync: this);
     _vm.loadMeta();
     _scrollController.addListener(_onScroll);
     widget.deps.store.addListener(_onStoreChanged);
+    final req = widget.externalRequest;
+    if (req != null) {
+      _handleExternalRequest(req);
+    }
   }
 
   @override
@@ -64,13 +80,27 @@ class _SearchScreenState extends State<SearchScreen>
     super.didUpdateWidget(oldWidget);
     final req = widget.externalRequest;
     if (req != null && req.token != oldWidget.externalRequest?.token) {
-      _textController.text = req.query;
-      _vm.setScope(
-        req.source == ComicSource.jmcomic
-            ? SourceScope.jmcomic
-            : SourceScope.ehentai,
+      _handleExternalRequest(req);
+    }
+  }
+
+  void _handleExternalRequest(SearchRequest req) {
+    _textController.text = req.query;
+    _textController.selection =
+        TextSelection.collapsed(offset: req.query.length);
+    if (mounted) {
+      FocusScope.of(context).unfocus();
+    }
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+    if (req.scope != null) {
+      _vm.searchWithScope(scope: req.scope!, query: req.query);
+    } else {
+      _vm.searchFromTag(
+        source: req.source ?? ComicSource.jmcomic,
+        query: req.query,
       );
-      _vm.executeSearch(req.query);
     }
   }
 
@@ -85,7 +115,10 @@ class _SearchScreenState extends State<SearchScreen>
   }
 
   void _onStoreChanged() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      _vm.loadMeta();
+      setState(() {});
+    }
   }
 
   void _onScroll() {
@@ -126,6 +159,21 @@ class _SearchScreenState extends State<SearchScreen>
           deps: widget.deps,
           summary: item,
           onSearchTag: widget.onSearchTag,
+          onSearchScope: widget.onSearchScope,
+          onOpenSettings: widget.onOpenSettings,
+        ),
+      ),
+    );
+  }
+
+  void _openImageSearch() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ImageSearchScreen(
+          deps: widget.deps,
+          onSearchTag: widget.onSearchTag,
+          onSearchScope: widget.onSearchScope,
+          onOpenSettings: widget.onOpenSettings,
         ),
       ),
     );
@@ -166,11 +214,11 @@ class _SearchScreenState extends State<SearchScreen>
             );
             return SafeArea(
               child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
+                padding: EdgeInsetsDirectional.fromSTEB(
                   horizontal,
                   0,
                   horizontal,
-                  Md3Spacing.s16 + MediaQuery.viewInsetsOf(ctx).bottom,
+                  MD3Spacing.space200 + MediaQuery.viewInsetsOf(ctx).bottom,
                 ),
                 child: Center(
                   child: ConstrainedBox(
@@ -310,6 +358,8 @@ class _SearchScreenState extends State<SearchScreen>
         builder: (_) => JmBatchImportScreen(
           deps: widget.deps,
           onSearchTag: widget.onSearchTag,
+          onSearchScope: widget.onSearchScope,
+          onOpenSettings: widget.onOpenSettings,
         ),
       ),
     );
@@ -325,355 +375,440 @@ class _SearchScreenState extends State<SearchScreen>
     return ListenableBuilder(
       listenable: _vm,
       builder: (context, _) {
+        final bottomInset = PrismBottomInsetScope.of(context);
         return Scaffold(
-          appBar: AppBar(
-            title: Text(
-              '搜索与分类',
-              style: Md3Typography.emphasized(theme.textTheme.titleLarge),
-            ),
-            actions: [
-              IconButton(
-                tooltip: '批量识别 JM 车牌号',
-                onPressed: _openBatchImport,
-                icon: const Icon(Icons.playlist_add_rounded),
-              ),
-              IconButton(
-                tooltip: 'E-Hentai 高级筛选',
-                onPressed: _showEhAdvancedSheet,
-                icon: Badge(
-                  isLabelVisible: _vm.ehAdvanced ||
-                      _vm.ehCategoryMask != EhUrl.allCategoryMask,
-                  child: const Icon(Icons.filter_list_rounded),
-                ),
-              ),
-            ],
-          ),
-          body: Column(
-            children: [
-              // M3 SearchBar + Source Scope (max 720dp per search-bar spec)
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      pageMargin,
-                      Md3Spacing.s4,
-                      pageMargin,
-                      Md3Spacing.s8,
-                    ),
-                    child: Column(
-                      children: [
-                        SearchBar(
-                          controller: _textController,
-                          hintText: '搜索关键词、标签（支持中文EH标签）、JM车号或EH链接',
-                          leading: const Icon(Icons.search_rounded),
-                          trailing: [
-                            if (_textController.text.isNotEmpty)
-                              IconButton(
-                                tooltip: '清空',
-                                onPressed: () {
-                                  _textController.clear();
-                                  _vm.clearResults();
-                                },
-                                icon: const Icon(Icons.close_rounded),
-                              ),
-                            IconButton(
-                              tooltip: '搜索',
-                              onPressed: () =>
-                                  _submitSearch(_textController.text),
-                              icon: const Icon(Icons.arrow_forward_rounded),
-                            ),
-                          ],
-                          onChanged: (v) {
-                            _vm.updateSuggestions(v);
-                            setState(() {});
-                          },
-                          onSubmitted: _submitSearch,
+          body: _vm.hasExecutedSearch
+              ? Stack(
+                  children: [
+                    CustomScrollView(
+                      controller: _scrollController,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        _buildSliverAppBar(theme),
+                        _buildSearchControlsSliver(
+                          theme: theme,
+                          cs: cs,
+                          pageMargin: pageMargin,
+                          directTarget: directTarget,
                         ),
-                        const SizedBox(height: Md3Spacing.s8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: PrismSegmentedControl<SourceScope>(
-                                value: _vm.scope,
-                                onChanged: _vm.setScope,
-                                segments: const [
-                                  (SourceScope.all, '双源'),
-                                  (SourceScope.jmcomic, 'JM'),
-                                  (SourceScope.ehentai, 'EH'),
-                                ],
-                              ),
-                            ),
-                            if (_vm.scope != SourceScope.ehentai &&
-                                _vm.hasExecutedSearch) ...[
-                              const SizedBox(width: Md3Spacing.s8),
-                              DropdownButtonHideUnderline(
-                                child: DropdownButton<String>(
-                                  value: _vm.jmSort,
-                                  items: SearchViewModel.jmSorts
-                                      .map(
-                                        (s) => DropdownMenuItem(
-                                          value: s.code,
-                                          child: Text(s.label),
-                                        ),
-                                      )
-                                      .toList(),
-                                  onChanged: (v) {
-                                    if (v != null) _vm.setJmSort(v);
-                                  },
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
+                        ..._buildSearchResultSlivers(pageMargin, bottomInset),
                       ],
                     ),
-                  ),
-                ),
-              ),
-
-              // Direct jump banner if user typed JM ID or EH URL
-              if (directTarget != null)
-                Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 720),
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        pageMargin,
-                        0,
-                        pageMargin,
-                        Md3Spacing.s8,
-                      ),
-                      child: ListTile(
-                        tileColor: cs.primaryContainer,
-                        textColor: cs.onPrimaryContainer,
-                        iconColor: cs.onPrimaryContainer,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(Md3Shapes.medium),
+                    if (_vm.error != null && _vm.results.isNotEmpty)
+                      PositionedDirectional(
+                        start: pageMargin,
+                        end: pageMargin,
+                        bottom: MD3Spacing.space200 + bottomInset,
+                        child: InlineErrorBanner(
+                          message: _vm.error!,
+                          onRetry: () => _vm.executeSearch(
+                            _vm.query,
+                            saveHistory: false,
+                          ),
                         ),
-                        leading: const Icon(Icons.bolt_rounded),
-                        title: Text(
-                          directTarget.source == ComicSource.jmcomic
-                              ? '直达 JMComic 车号：JM${directTarget.id}'
-                              : '直达 E-Hentai 画廊：${directTarget.id}',
+                      ),
+                  ],
+                )
+              : NestedScrollView(
+                  floatHeaderSlivers: true,
+                  headerSliverBuilder: (context, innerBoxIsScrolled) {
+                    return [
+                      _buildSliverAppBar(theme),
+                      _buildSearchControlsSliver(
+                        theme: theme,
+                        cs: cs,
+                        pageMargin: pageMargin,
+                        directTarget: directTarget,
+                      ),
+                      if (widget.deps.store.searchHistory.isNotEmpty)
+                        _buildSearchHistorySliver(pageMargin),
+                      SliverToBoxAdapter(
+                        child: TabBar(
+                          controller: _discoveryTabController,
+                          tabs: const [
+                            Tab(text: 'JMComic'),
+                            Tab(text: 'Bika'),
+                            Tab(text: 'E-Hentai'),
+                          ],
                         ),
-                        trailing: const Icon(Icons.open_in_new_rounded),
-                        onTap: () => _submitSearch(_textController.text),
                       ),
-                    ),
+                    ];
+                  },
+                  body: TabBarView(
+                    controller: _discoveryTabController,
+                    children: [
+                      _buildJmCategoryTab(pageMargin),
+                      _buildBikaCategoryTab(pageMargin),
+                      _buildEhCategoryTab(pageMargin),
+                    ],
                   ),
                 ),
-
-              // Bilingual E-Hentai tag suggestions
-              if (_vm.suggestions.isNotEmpty)
-                Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: 720,
-                      maxHeight: 220,
-                    ),
-                    child: Container(
-                      margin: EdgeInsets.symmetric(horizontal: pageMargin),
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(Md3Shapes.large),
-                      ),
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: _vm.suggestions.length,
-                        itemBuilder: (_, i) {
-                          final s = _vm.suggestions[i];
-                          return ListTile(
-                            title: Text('${s.chinese} (${s.fullTag})'),
-                            trailing: Text(
-                              s.namespaceZh,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: cs.primary,
-                              ),
-                            ),
-                            onTap: () => _applySuggestion(s.fullTag),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-
-              Expanded(
-                child: _vm.hasExecutedSearch
-                    ? _buildSearchResults(pageMargin)
-                    : _buildDiscoveryBrowser(pageMargin),
-              ),
-            ],
-          ),
         );
       },
     );
   }
 
-  Widget _buildSearchResults(double pageMargin) {
-    final bottomInset = PrismBottomInsetScope.of(context);
-    if (_vm.results.isEmpty) {
-      return AsyncStatePlaceholder(
-        isLoading: _vm.isSearching,
-        error: _vm.error,
-        isEmpty: true,
-        useSkeletonOnLoad: true,
-        emptyTitle: '没有找到相关漫画',
-        emptySubtitle: '试试更换关键词、调整分类或切换数据源',
-        actionLabel: '返回分类',
-        onAction: _vm.clearResults,
-        onRetry: () {
-          if (_vm.activeCategorySlug.isNotEmpty) {
-            _vm.searchByJmCategory(_vm.activeCategorySlug);
-          } else {
-            _vm.executeSearch(_vm.query, saveHistory: false);
-          }
-        },
-      );
-    }
-
-    return Stack(
-      children: [
-        CustomScrollView(
-          controller: _scrollController,
-          slivers: [
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                pageMargin,
-                Md3Spacing.s4,
-                pageMargin,
-                (_vm.hasMore || _vm.isLoadingMore)
-                    ? Md3Spacing.s16
-                    : Md3Spacing.s24 + bottomInset,
-              ),
-              sliver: SliverGrid.builder(
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 190,
-                  mainAxisSpacing: Md3Spacing.cardVerticalGap,
-                  crossAxisSpacing: Md3Spacing.cardHorizontalGap,
-                  childAspectRatio: 0.62,
-                ),
-                itemCount: _vm.results.length,
-                itemBuilder: (_, idx) {
-                  final item = _vm.results[idx];
-                  return ComicCard(
-                    comic: item,
-                    httpClient: widget.deps.httpClient,
-                    progress:
-                        widget.deps.store.getProgress(item.source, item.id),
-                    onTap: () => _openDetail(item),
-                  );
-                },
-              ),
-            ),
-            if (_vm.hasMore || _vm.isLoadingMore)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.only(bottom: Md3Spacing.s32 + bottomInset),
-                  child: Center(
-                    child: _vm.isLoadingMore
-                        ? const CircularProgressIndicator()
-                        : OutlinedButton(
-                            onPressed: _vm.loadMore,
-                            child: const Text('加载更多'),
-                          ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        if (_vm.error != null)
-          Positioned(
-            left: pageMargin,
-            right: pageMargin,
-            bottom: Md3Spacing.s16 + bottomInset,
-            child: InlineErrorBanner(
-              message: _vm.error!,
-              onRetry: () => _vm.executeSearch(_vm.query, saveHistory: false),
-            ),
+  SliverAppBar _buildSliverAppBar(ThemeData theme) {
+    return SliverAppBar(
+      floating: true,
+      snap: true,
+      pinned: false,
+      title: Text(
+        '搜索与分类',
+        style: Md3Typography.emphasized(theme.textTheme.titleLarge),
+      ),
+      actions: [
+        IconButton(
+          tooltip: '排版与线路设置',
+          onPressed: () => showQuickSettingsSheet(
+            context,
+            widget.deps,
+            onOpenSettings: widget.onOpenSettings,
           ),
+          icon: const Icon(Icons.tune_rounded),
+        ),
+        IconButton(
+          tooltip: '批量识别 JM 车牌号',
+          onPressed: _openBatchImport,
+          icon: const Icon(Icons.playlist_add_rounded),
+        ),
+        IconButton(
+          tooltip: 'E-Hentai 高级筛选',
+          onPressed: _showEhAdvancedSheet,
+          icon: Badge(
+            isLabelVisible:
+                _vm.ehAdvanced || _vm.ehCategoryMask != EhUrl.allCategoryMask,
+            child: const Icon(Icons.filter_list_rounded),
+          ),
+        ),
+        const SizedBox(width: Md3Spacing.s4),
       ],
     );
   }
 
-  Widget _buildDiscoveryBrowser(double pageMargin) {
-    final history = widget.deps.store.searchHistory;
-
-    return Column(
-      children: [
-        if (history.isNotEmpty)
+  Widget _buildSearchControlsSliver({
+    required ThemeData theme,
+    required ColorScheme cs,
+    required double pageMargin,
+    required DirectComicTarget? directTarget,
+  }) {
+    return SliverToBoxAdapter(
+      child: Column(
+        children: [
           Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 960),
+              constraints: const BoxConstraints(maxWidth: 720),
               child: Padding(
-                padding: EdgeInsets.fromLTRB(
+                padding: EdgeInsetsDirectional.fromSTEB(
                   pageMargin,
-                  Md3Spacing.s4,
+                  MD3Spacing.space50,
                   pageMargin,
-                  Md3Spacing.s4,
+                  MD3Spacing.space100,
                 ),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Text(
-                          '搜索历史',
-                          style: Theme.of(context).textTheme.labelLarge,
+                    SearchBar(
+                      controller: _textController,
+                      hintText: '搜索关键词、标签、JM车号，或右侧以图搜本',
+                      leading: const Icon(Icons.search_rounded),
+                      trailing: [
+                        if (_textController.text.isNotEmpty)
+                          IconButton(
+                            tooltip: '清空',
+                            onPressed: () {
+                              _textController.clear();
+                              _vm.clearResults();
+                            },
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        IconButton(
+                          key: const Key('search_image_search_button'),
+                          tooltip: '以图搜本',
+                          onPressed: _openImageSearch,
+                          icon: const Icon(Icons.image_search_rounded),
                         ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: widget.deps.store.clearSearchHistory,
-                          child: const Text('清空'),
+                        IconButton(
+                          tooltip: '搜索',
+                          onPressed: () => _submitSearch(_textController.text),
+                          icon: const Icon(Icons.arrow_forward_rounded),
                         ),
                       ],
+                      onChanged: (v) {
+                        _vm.updateSuggestions(v);
+                        setState(() {});
+                      },
+                      onSubmitted: _submitSearch,
                     ),
-                    SizedBox(
-                      height: 48,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: history.length,
-                        separatorBuilder: (_, _) =>
-                            const SizedBox(width: Md3Spacing.s8),
-                        itemBuilder: (_, i) {
-                          final q = history[i];
-                          return InputChip(
-                            label: Text(q),
-                            onPressed: () {
-                              _textController.text = q;
-                              _submitSearch(q);
-                            },
-                            onDeleted: () =>
-                                widget.deps.store.removeSearchQuery(q),
-                          );
-                        },
-                      ),
+                    const SizedBox(height: Md3Spacing.s8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: PrismSegmentedControl<SourceScope>(
+                            value: _vm.scope,
+                            onChanged: _vm.setScope,
+                            segments: const [
+                              (SourceScope.all, '聚合'),
+                              (SourceScope.jmcomic, 'JM'),
+                              (SourceScope.bika, 'Bika'),
+                              (SourceScope.ehentai, 'EH'),
+                            ],
+                          ),
+                        ),
+                        if ((_vm.scope == SourceScope.all ||
+                                _vm.scope == SourceScope.jmcomic) &&
+                            _vm.hasExecutedSearch) ...[
+                          const SizedBox(width: Md3Spacing.s8),
+                          DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              value: _vm.jmSort,
+                              items: SearchViewModel.jmSorts
+                                  .map(
+                                    (s) => DropdownMenuItem(
+                                      value: s.code,
+                                      child: Text(s.label),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) _vm.setJmSort(v);
+                              },
+                            ),
+                          ),
+                        ] else if (_vm.scope == SourceScope.bika &&
+                            _vm.hasExecutedSearch) ...[
+                          const SizedBox(width: Md3Spacing.s8),
+                          DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              value: _vm.bikaSort,
+                              items: BikaRepository.sortOptions
+                                  .map(
+                                    (s) => DropdownMenuItem(
+                                      value: s.code,
+                                      child: Text(s.label),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) _vm.setBikaSort(v);
+                              },
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
                 ),
               ),
             ),
           ),
-        TabBar(
-          controller: _discoveryTabController,
-          tabs: const [
-            Tab(text: 'JMComic 分类与标签'),
-            Tab(text: 'E-Hentai 分类导航'),
-          ],
-        ),
-        Expanded(
-          child: TabBarView(
-            controller: _discoveryTabController,
-            children: [
-              _buildJmCategoryTab(pageMargin),
-              _buildEhCategoryTab(pageMargin),
-            ],
+          if (directTarget != null)
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: Padding(
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    pageMargin,
+                    0,
+                    pageMargin,
+                    MD3Spacing.space100,
+                  ),
+                  child: SurfaceCard(
+                    backgroundColor: cs.primaryContainer,
+                    borderSide: BorderSide(
+                      color: cs.primary.withValues(alpha: 0.35),
+                      width: 0.8,
+                    ),
+                    cornerRadius: MD3Radius.medium,
+                    padding: EdgeInsetsDirectional.zero,
+                    onTap: () => _submitSearch(_textController.text),
+                    child: ListTile(
+                      textColor: cs.onPrimaryContainer,
+                      iconColor: cs.onPrimaryContainer,
+                      leading: const Icon(Icons.bolt_rounded),
+                      title: Text(
+                        directTarget.source == ComicSource.jmcomic
+                            ? '直达 JMComic 车号：JM${directTarget.id}'
+                            : '直达 E-Hentai 画廊：${directTarget.id}',
+                      ),
+                      trailing: const Icon(Icons.open_in_new_rounded),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (_vm.suggestions.isNotEmpty)
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: 720,
+                  maxHeight: 220,
+                ),
+                child: Padding(
+                  padding: EdgeInsetsDirectional.symmetric(horizontal: pageMargin),
+                  child: SurfaceCard(
+                    level: MD3SurfaceLevel.level3,
+                    restingElevation: 2,
+                    cornerRadius: MD3Radius.large,
+                    padding: EdgeInsetsDirectional.zero,
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _vm.suggestions.length,
+                      itemBuilder: (_, i) {
+                        final s = _vm.suggestions[i];
+                        return ListTile(
+                          title: Text('${s.chinese} (${s.fullTag})'),
+                          trailing: Text(
+                            s.namespaceZh,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: cs.primary,
+                            ),
+                          ),
+                          onTap: () => _applySuggestion(s.fullTag),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchHistorySliver(double pageMargin) {
+    final history = widget.deps.store.searchHistory;
+    return SliverToBoxAdapter(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960),
+          child: Padding(
+            padding: EdgeInsetsDirectional.fromSTEB(
+              pageMargin,
+              MD3Spacing.space50,
+              pageMargin,
+              MD3Spacing.space50,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '搜索历史',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: widget.deps.store.clearSearchHistory,
+                      child: const Text('清空'),
+                    ),
+                  ],
+                ),
+                SizedBox(
+                  height: 48,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: history.length,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(width: Md3Spacing.s8),
+                    itemBuilder: (_, i) {
+                      final q = history[i];
+                      return InputChip(
+                        label: Text(q),
+                        onPressed: () {
+                          _textController.text = q;
+                          _submitSearch(q);
+                        },
+                        onDeleted: () =>
+                            widget.deps.store.removeSearchQuery(q),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-      ],
+      ),
     );
+  }
+
+  List<Widget> _buildSearchResultSlivers(
+    double pageMargin,
+    double bottomInset,
+  ) {
+    if (_vm.results.isEmpty) {
+      return [
+        SliverFillRemaining(
+          child: AsyncStatePlaceholder(
+            isLoading: _vm.isSearching,
+            error: _vm.error,
+            isEmpty: true,
+            useSkeletonOnLoad: true,
+            emptyTitle: '没有找到相关漫画',
+            emptySubtitle: '试试更换关键词、调整分类或切换数据源',
+            actionLabel: '返回分类',
+            onAction: _vm.clearResults,
+            onRetry: () {
+              if (_vm.activeCategorySlug.isNotEmpty) {
+                _vm.searchByJmCategory(_vm.activeCategorySlug);
+              } else if (_vm.activeBikaCategory.isNotEmpty) {
+                _vm.searchByBikaCategory(_vm.activeBikaCategory);
+              } else {
+                _vm.executeSearch(_vm.query, saveHistory: false);
+              }
+            },
+          ),
+        ),
+      ];
+    }
+
+    return [
+      SliverPadding(
+        padding: EdgeInsetsDirectional.fromSTEB(
+          pageMargin,
+          MD3Spacing.space50,
+          pageMargin,
+          (_vm.hasMore || _vm.isLoadingMore)
+              ? MD3Spacing.space200
+              : MD3Spacing.space300 + bottomInset,
+        ),
+        sliver: SliverGrid.builder(
+          gridDelegate: buildComicGridDelegate(
+            widget.deps.store.gridColumns,
+            maxCrossAxisExtent: 190,
+          ),
+          itemCount: _vm.results.length,
+          itemBuilder: (_, idx) {
+            final item = _vm.results[idx];
+            return ComicCard(
+              comic: item,
+              httpClient: widget.deps.httpClient,
+              progress: widget.deps.store.getProgress(item.source, item.id),
+              onTap: () => _openDetail(item),
+            );
+          },
+        ),
+      ),
+      if (_vm.hasMore || _vm.isLoadingMore)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsetsDirectional.only(
+              bottom: MD3Spacing.space400 + bottomInset,
+            ),
+            child: Center(
+              child: _vm.isLoadingMore
+                  ? const CircularProgressIndicator()
+                  : FluidButton(
+                      label: '加载更多',
+                      variant: FluidButtonVariant.tonal,
+                      onPressed: _vm.loadMore,
+                    ),
+            ),
+          ),
+        ),
+    ];
   }
 
   Widget _buildJmCategoryTab(double pageMargin) {
@@ -685,11 +820,11 @@ class _SearchScreenState extends State<SearchScreen>
     final bottomInset = PrismBottomInsetScope.of(context);
 
     return ListView(
-      padding: EdgeInsets.fromLTRB(
+      padding: EdgeInsetsDirectional.fromSTEB(
         pageMargin,
-        Md3Spacing.s16,
+        MD3Spacing.space200,
         pageMargin,
-        Md3Spacing.s24 + bottomInset,
+        MD3Spacing.space300 + bottomInset,
       ),
       children: [
         Center(
@@ -743,7 +878,9 @@ class _SearchScreenState extends State<SearchScreen>
                 if (data != null)
                   ...data.blocks.map((block) {
                     return Padding(
-                      padding: const EdgeInsets.only(bottom: Md3Spacing.s16),
+                      padding: const EdgeInsetsDirectional.only(
+                        bottom: MD3Spacing.space200,
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -753,10 +890,10 @@ class _SearchScreenState extends State<SearchScreen>
                               theme.textTheme.titleSmall,
                             ),
                           ),
-                          const SizedBox(height: Md3Spacing.s8),
+                          const SizedBox(height: MD3Spacing.space100),
                           Wrap(
-                            spacing: Md3Spacing.s8,
-                            runSpacing: Md3Spacing.s8,
+                            spacing: MD3Spacing.space100,
+                            runSpacing: MD3Spacing.space100,
                             children: block.tags.map((tag) {
                               return ActionChip(
                                 label: Text(tag),
@@ -780,15 +917,85 @@ class _SearchScreenState extends State<SearchScreen>
     );
   }
 
+  Widget _buildBikaCategoryTab(double pageMargin) {
+    final theme = Theme.of(context);
+    final bottomInset = PrismBottomInsetScope.of(context);
+
+    if (!widget.deps.store.isBikaLoggedIn) {
+      return Center(
+        child: Padding(
+          padding: EdgeInsetsDirectional.all(pageMargin),
+          child: AsyncStatePlaceholder(
+            isLoading: false,
+            error: null,
+            isEmpty: true,
+            emptyTitle: '请先登录哔咔漫画账号',
+            emptySubtitle: '登录后可浏览哔咔分区并执行高级检索',
+            actionLabel: '前往登录',
+            onAction: () => openBikaSettingsPage(context, widget.deps),
+            onRetry: _vm.loadMeta,
+          ),
+        ),
+      );
+    }
+
+    if (_vm.loadingMeta && _vm.bikaCategories.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    return ListView(
+      padding: EdgeInsetsDirectional.fromSTEB(
+        pageMargin,
+        MD3Spacing.space200,
+        pageMargin,
+        MD3Spacing.space300 + bottomInset,
+      ),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '哔咔漫画分区导航',
+                  style: Md3Typography.emphasized(theme.textTheme.titleSmall),
+                ),
+                const SizedBox(height: MD3Spacing.space100),
+                if (_vm.bikaCategories.isEmpty)
+                  FluidButton(
+                    label: '加载哔咔分类',
+                    variant: FluidButtonVariant.tonal,
+                    onPressed: _vm.loadMeta,
+                  )
+                else
+                  Wrap(
+                    spacing: MD3Spacing.space100,
+                    runSpacing: MD3Spacing.space100,
+                    children: _vm.bikaCategories.map((cat) {
+                      return FilledButton.tonal(
+                        onPressed: () => _vm.searchByBikaCategory(cat.title),
+                        child: Text(cat.title),
+                      );
+                    }).toList(),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildEhCategoryTab(double pageMargin) {
     final theme = Theme.of(context);
     final bottomInset = PrismBottomInsetScope.of(context);
     return ListView(
-      padding: EdgeInsets.fromLTRB(
+      padding: EdgeInsetsDirectional.fromSTEB(
         pageMargin,
-        Md3Spacing.s16,
+        MD3Spacing.space200,
         pageMargin,
-        Md3Spacing.s24 + bottomInset,
+        MD3Spacing.space300 + bottomInset,
       ),
       children: [
         Center(
@@ -801,41 +1008,44 @@ class _SearchScreenState extends State<SearchScreen>
                   '点击分类直接浏览 E-Hentai 对应分区',
                   style: Md3Typography.emphasized(theme.textTheme.titleSmall),
                 ),
-                const SizedBox(height: Md3Spacing.s12),
+                const SizedBox(height: MD3Spacing.space150),
                 GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 170,
-                    mainAxisSpacing: Md3Spacing.s8,
-                    crossAxisSpacing: Md3Spacing.s8,
+                    mainAxisSpacing: MD3Spacing.space100,
+                    crossAxisSpacing: MD3Spacing.space100,
                     childAspectRatio: 2.3,
                   ),
                   itemCount: EhUrl.categories.length,
                   itemBuilder: (_, i) {
                     final cat = EhUrl.categories[i];
-                    return Card(
-                      color: cat.color.withValues(alpha: 0.18),
-                      child: InkWell(
-                        onTap: () {
-                          _vm.updateEhFilters(categoryMask: cat.bit);
-                          _vm.setScope(SourceScope.ehentai);
-                          _vm.executeSearch(
-                            _textController.text,
-                            saveHistory: false,
-                          );
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: Md3Spacing.s12,
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 8,
-                                height: 24,
-                                decoration: BoxDecoration(
-                                  color: cat.color,
+                    return SurfaceCard(
+                      backgroundColor: cat.color.withValues(alpha: 0.16),
+                      borderSide: BorderSide(
+                        color: cat.color.withValues(alpha: 0.42),
+                        width: 0.9,
+                      ),
+                      cornerRadius: MD3Radius.medium,
+                      padding: const EdgeInsetsDirectional.symmetric(
+                        horizontal: MD3Spacing.space150,
+                      ),
+                      onTap: () {
+                        _vm.updateEhFilters(categoryMask: cat.bit);
+                        _vm.setScope(SourceScope.ehentai);
+                        _vm.executeSearch(
+                          _textController.text,
+                          saveHistory: false,
+                        );
+                      },
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: cat.color,
                                   borderRadius: BorderRadius.circular(
                                     Md3Shapes.extraSmall,
                                   ),
@@ -862,9 +1072,7 @@ class _SearchScreenState extends State<SearchScreen>
                               ),
                             ],
                           ),
-                        ),
-                      ),
-                    );
+                        );
                   },
                 ),
                 const SizedBox(height: Md3Spacing.s24),

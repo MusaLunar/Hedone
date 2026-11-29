@@ -3,6 +3,8 @@ import 'dart:ui' as ui show Image;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../core/theme/md3_tokens.dart';
+
 /// Ported from FlClash / `prism_ui/lib/theme_cross_fade.dart`.
 ///
 /// Switches [ThemeData] in a single frame and fades a GPU snapshot of the
@@ -10,7 +12,7 @@ import 'package:flutter/rendering.dart';
 class PrismThemeCrossFade extends StatefulWidget {
   const PrismThemeCrossFade({
     super.key,
-    this.duration = const Duration(milliseconds: 220),
+    this.duration = MD3Duration.medium1,
     this.themeKey,
     required this.child,
   });
@@ -31,7 +33,7 @@ class _PrismThemeCrossFadeState extends State<PrismThemeCrossFade>
   )..addStatusListener(_handleStatus);
   late final CurvedAnimation _curve = CurvedAnimation(
     parent: _controller,
-    curve: Curves.easeOutCubic,
+    curve: MD3Easing.emphasizedDecelerate,
   );
   final GlobalKey _fadeKey = GlobalKey();
   ThemeData? _theme;

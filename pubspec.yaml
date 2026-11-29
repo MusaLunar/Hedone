@@ -1,7 +1,7 @@
 name: hedone
-description: "Hedone — Material Design 3 dual-source comic reader for JMComic & E-Hentai."
+description: "Hedone — Material Design 3 multi-source comic reader for JMComic, Bika & E-Hentai."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.13.5

@@ -3,13 +3,17 @@ import 'package:flutter/services.dart';
 
 import '../../../core/app_dependencies.dart';
 import '../../../core/theme/md3_tokens.dart';
+import '../../../data/services/cross_source_matcher.dart';
 import '../../../domain/models/comic_item.dart';
 import '../../../domain/models/comic_source.dart';
 import '../../../domain/models/reader_models.dart';
+import '../../prism/aura_components.dart';
 import '../../widgets/async_state_view.dart';
 import '../../widgets/comic_card.dart';
+import '../../widgets/desktop_horizontal_rail.dart';
 import '../../widgets/jm_descrambled_image.dart';
 import '../reader/comic_reader_screen.dart';
+import 'cross_source_search_sheet.dart';
 import 'detail_view_model.dart';
 
 class ComicDetailScreen extends StatefulWidget {
@@ -18,11 +22,15 @@ class ComicDetailScreen extends StatefulWidget {
     required this.deps,
     required this.summary,
     this.onSearchTag,
+    this.onSearchScope,
+    this.onOpenSettings,
   });
 
   final AppDependencies deps;
   final ComicSummary summary;
   final void Function(ComicSource source, String tagQuery)? onSearchTag;
+  final void Function(SourceScope scope, String query)? onSearchScope;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<ComicDetailScreen> createState() => _ComicDetailScreenState();
@@ -64,6 +72,24 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
           detail: detail,
           initialChapter: chapter,
           initialPageIndex: startPageIndex,
+          onSearchTag: widget.onSearchTag,
+          onSearchScope: widget.onSearchScope,
+          onOpenSettings: widget.onOpenSettings,
+        ),
+      ),
+    );
+  }
+
+  void _openCrossSourceSearch() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CrossSourceSearchScreen(
+          deps: widget.deps,
+          sourceSummary: _vm.summary,
+          sourceDetail: _vm.detail,
+          onSearchTag: widget.onSearchTag,
+          onSearchScope: widget.onSearchScope,
+          onOpenSettings: widget.onOpenSettings,
         ),
       ),
     );
@@ -72,7 +98,10 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
   void _handleStartOrContinue() {
     final detail = _vm.detail;
     final progress = _vm.readingProgress;
-    if (widget.summary.source == ComicSource.jmcomic && detail != null) {
+    if ((widget.summary.source == ComicSource.jmcomic ||
+            widget.summary.source == ComicSource.bika) &&
+        detail != null &&
+        detail.chapters.isNotEmpty) {
       ComicChapter target = detail.chapters.first;
       var pageIdx = 0;
       if (progress != null) {
@@ -94,100 +123,315 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
       _vm.summary.source,
       _vm.summary.id,
     );
+    final isSourceLoggedIn = _vm.isSourceLoggedIn;
+    Future<({List<CloudFavoriteFolder> folders, String? selectedFolderId})>?
+        cloudFuture = isSourceLoggedIn ? _vm.loadCloudFavoriteFolders() : null;
+    var cloudBusy = false;
 
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) {
-        final horizontal = Md3Breakpoints.pageMargin(
-          MediaQuery.sizeOf(ctx).width,
-        );
-        return SafeArea(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              horizontal,
-              0,
-              horizontal,
-              Md3Spacing.s16,
-            ),
-            child: Center(
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final horizontal = Md3Breakpoints.pageMargin(
+              MediaQuery.sizeOf(ctx).width,
+            );
+            final csDialog = Theme.of(ctx).colorScheme;
+            final textThemeDialog = Theme.of(ctx).textTheme;
+
+            return SafeArea(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '收藏到书架',
-                      style: Md3Typography.emphasized(
-                        Theme.of(ctx).textTheme.titleMedium,
-                      ),
-                    ),
-                    const SizedBox(height: Md3Spacing.s12),
-                    ...folders.map((folder) {
-                      final selected = currentFolderId == folder.id;
-                      return ListTile(
-                        leading: Icon(
-                          selected
-                              ? Icons.folder_special
-                              : Icons.folder_outlined,
-                          color: selected
-                              ? Theme.of(ctx).colorScheme.primary
-                              : null,
-                        ),
-                        title: Text(folder.name),
-                        trailing: selected ? const Icon(Icons.check) : null,
-                        onTap: () async {
-                          await _vm.saveToFavoriteFolder(folder.id);
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('已加入「${folder.name}」')),
-                            );
-                          }
-                        },
-                      );
-                    }),
-                    if (currentFolderId != null)
-                      ListTile(
-                        leading: Icon(
-                          Icons.delete_outline,
-                          color: Theme.of(ctx).colorScheme.error,
-                        ),
-                        title: Text(
-                          '移出本地收藏',
-                          style: TextStyle(
-                            color: Theme.of(ctx).colorScheme.error,
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+                ),
+                child: SingleChildScrollView(
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    horizontal,
+                    0,
+                    horizontal,
+                    MD3Spacing.space200,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 560),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '本地收藏夹',
+                            style: Md3Typography.emphasized(
+                              textThemeDialog.titleMedium,
+                            ),
                           ),
-                        ),
-                        onTap: () async {
-                          await _vm.removeLocalFavorite();
-                          if (ctx.mounted) Navigator.pop(ctx);
-                        },
+                          const SizedBox(height: Md3Spacing.s8),
+                          ...folders.map((folder) {
+                            final selected = currentFolderId == folder.id;
+                            return ListTile(
+                              leading: Icon(
+                                selected
+                                    ? Icons.folder_special
+                                    : Icons.folder_outlined,
+                                color: selected ? csDialog.primary : null,
+                              ),
+                              title: Text(folder.name),
+                              trailing: selected ? const Icon(Icons.check) : null,
+                              onTap: cloudBusy
+                                  ? null
+                                  : () async {
+                                      await _vm.saveToFavoriteFolder(folder.id);
+                                      if (ctx.mounted) Navigator.pop(ctx);
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content:
+                                                Text('已加入本地「${folder.name}」'),
+                                          ),
+                                        );
+                                      }
+                                    },
+                            );
+                          }),
+                          if (currentFolderId != null)
+                            ListTile(
+                              leading: Icon(
+                                Icons.delete_outline,
+                                color: csDialog.error,
+                              ),
+                              title: Text(
+                                '移出本地收藏',
+                                style: TextStyle(color: csDialog.error),
+                              ),
+                              onTap: cloudBusy
+                                  ? null
+                                  : () async {
+                                      await _vm.removeLocalFavorite();
+                                      if (ctx.mounted) Navigator.pop(ctx);
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text('已移出本地收藏'),
+                                          ),
+                                        );
+                                      }
+                                    },
+                            ),
+                          const Divider(height: Md3Spacing.s24),
+                          Row(
+                            children: [
+                              Text(
+                                switch (_vm.summary.source) {
+                                  ComicSource.jmcomic => 'JMComic 云端收藏夹',
+                                  ComicSource.bika => '哔咔云端收藏',
+                                  ComicSource.ehentai => 'E-Hentai 云端收藏夹',
+                                },
+                                style: Md3Typography.emphasized(
+                                  textThemeDialog.titleMedium,
+                                ),
+                              ),
+                              if (cloudBusy) ...[
+                                const SizedBox(width: Md3Spacing.s12),
+                                const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: Md3Spacing.s8),
+                          if (!isSourceLoggedIn)
+                            ListTile(
+                              leading: const Icon(Icons.account_circle_outlined),
+                              title: Text(
+                                switch (_vm.summary.source) {
+                                  ComicSource.jmcomic => '尚未登录 JMComic 账号',
+                                  ComicSource.bika => '尚未登录哔咔账号',
+                                  ComicSource.ehentai => '尚未登录 E-Hentai 账号',
+                                },
+                              ),
+                              subtitle: const Text('请先前往设置页面登录后再操作云端收藏'),
+                            )
+                          else
+                            FutureBuilder<
+                                ({
+                                  List<CloudFavoriteFolder> folders,
+                                  String? selectedFolderId,
+                                })>(
+                              future: cloudFuture,
+                              builder: (ctx, snapshot) {
+                                if (snapshot.connectionState ==
+                                    ConnectionState.waiting) {
+                                  return const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      vertical: Md3Spacing.s16,
+                                    ),
+                                    child: Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  );
+                                }
+                                if (snapshot.hasError) {
+                                  return Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      ListTile(
+                                        leading: Icon(
+                                          Icons.cloud_off_outlined,
+                                          color: csDialog.error,
+                                        ),
+                                        title: const Text('获取云端收藏夹失败'),
+                                        subtitle: Text('${snapshot.error}'),
+                                        trailing: TextButton(
+                                          onPressed: () {
+                                            setModalState(() {
+                                              cloudFuture = _vm
+                                                  .loadCloudFavoriteFolders();
+                                            });
+                                          },
+                                          child: const Text('重试'),
+                                        ),
+                                      ),
+                                      if (_vm.isCloudFavorite)
+                                        ListTile(
+                                          leading: Icon(
+                                            Icons.cloud_off_rounded,
+                                            color: csDialog.error,
+                                          ),
+                                          title: Text(
+                                            '移出云端收藏',
+                                            style: TextStyle(
+                                              color: csDialog.error,
+                                            ),
+                                          ),
+                                          onTap: cloudBusy
+                                              ? null
+                                              : () async {
+                                                  setModalState(
+                                                    () => cloudBusy = true,
+                                                  );
+                                                  final msg = await _vm
+                                                      .removeCloudFavorite();
+                                                  if (ctx.mounted) {
+                                                    Navigator.pop(ctx);
+                                                  }
+                                                  if (mounted) {
+                                                    ScaffoldMessenger.of(context)
+                                                        .showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(msg),
+                                                      ),
+                                                    );
+                                                  }
+                                                },
+                                        ),
+                                    ],
+                                  );
+                                }
+
+                                final data = snapshot.data;
+                                final cloudFolders = data?.folders ??
+                                    const <CloudFavoriteFolder>[];
+                                final activeCloudId = data?.selectedFolderId;
+                                final showRemove = _vm.isCloudFavorite ||
+                                    activeCloudId != null;
+
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ...cloudFolders.map((folder) {
+                                      final isSelected =
+                                          activeCloudId == folder.id;
+                                      return ListTile(
+                                        leading: Icon(
+                                          isSelected
+                                              ? Icons.cloud_done_rounded
+                                              : Icons.cloud_queue_rounded,
+                                          color: isSelected
+                                              ? csDialog.primary
+                                              : null,
+                                        ),
+                                        title: Text(
+                                          folder.count != null
+                                              ? '${folder.name} (${folder.count})'
+                                              : folder.name,
+                                        ),
+                                        trailing: isSelected
+                                            ? const Icon(Icons.check)
+                                            : null,
+                                        onTap: cloudBusy
+                                            ? null
+                                            : () async {
+                                                setModalState(
+                                                  () => cloudBusy = true,
+                                                );
+                                                final msg = await _vm
+                                                    .saveCloudFavorite(
+                                                  folderId: folder.id,
+                                                  folderName: folder.name,
+                                                );
+                                                if (ctx.mounted) {
+                                                  Navigator.pop(ctx);
+                                                }
+                                                if (mounted) {
+                                                  ScaffoldMessenger.of(context)
+                                                      .showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(msg),
+                                                    ),
+                                                  );
+                                                }
+                                              },
+                                      );
+                                    }),
+                                    if (showRemove)
+                                      ListTile(
+                                        leading: Icon(
+                                          Icons.cloud_off_rounded,
+                                          color: csDialog.error,
+                                        ),
+                                        title: Text(
+                                          '移出云端收藏',
+                                          style:
+                                              TextStyle(color: csDialog.error),
+                                        ),
+                                        onTap: cloudBusy
+                                            ? null
+                                            : () async {
+                                                setModalState(
+                                                  () => cloudBusy = true,
+                                                );
+                                                final msg = await _vm
+                                                    .removeCloudFavorite();
+                                                if (ctx.mounted) {
+                                                  Navigator.pop(ctx);
+                                                }
+                                                if (mounted) {
+                                                  ScaffoldMessenger.of(context)
+                                                      .showSnackBar(
+                                                    SnackBar(content: Text(msg)),
+                                                  );
+                                                }
+                                              },
+                                      ),
+                                  ],
+                                );
+                              },
+                            ),
+                        ],
                       ),
-                    const Divider(),
-                    ListTile(
-                      leading: const Icon(Icons.cloud_sync_outlined),
-                      title: Text(
-                        _vm.summary.source == ComicSource.jmcomic
-                            ? '同步 JMComic 云端收藏'
-                            : '同步 E-Hentai 云端收藏',
-                      ),
-                      onTap: () async {
-                        Navigator.pop(ctx);
-                        final msg = await _vm.toggleCloudFavorite();
-                        if (mounted && msg != null) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(msg)),
-                          );
-                        }
-                      },
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
@@ -223,11 +467,11 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
             );
             return SafeArea(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(
+                padding: EdgeInsetsDirectional.fromSTEB(
                   horizontal,
                   0,
                   horizontal,
-                  Md3Spacing.s16,
+                  MD3Spacing.space200,
                 ),
                 child: Center(
                   widthFactor: 1,
@@ -305,11 +549,20 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                                     Navigator.pop(ctx);
                                     for (final ch in detail.chapters) {
                                       if (selectedIds.contains(ch.id)) {
-                                        await widget.deps.downloadService
-                                            .enqueueJmChapter(
-                                          summary: detail.summary,
-                                          chapter: ch,
-                                        );
+                                        if (detail.summary.source ==
+                                            ComicSource.bika) {
+                                          await widget.deps.downloadService
+                                              .enqueueBikaChapter(
+                                            summary: detail.summary,
+                                            chapter: ch,
+                                          );
+                                        } else {
+                                          await widget.deps.downloadService
+                                              .enqueueJmChapter(
+                                            summary: detail.summary,
+                                            chapter: ch,
+                                          );
+                                        }
                                       }
                                     }
                                     if (mounted) {
@@ -323,7 +576,11 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                                     }
                                   },
                             icon: const Icon(Icons.download_rounded),
-                            label: const Text('开始下载并自动拼图还原'),
+                            label: Text(
+                              detail.summary.source == ComicSource.bika
+                                  ? '开始下载选定章节'
+                                  : '开始下载并自动拼图还原',
+                            ),
                           ),
                         ),
                       ],
@@ -340,9 +597,11 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
 
   void _copyId() {
     final s = _vm.summary;
-    final text = s.source == ComicSource.jmcomic
-        ? 'JM${s.id}'
-        : '${s.id}/${s.token}';
+    final text = switch (s.source) {
+      ComicSource.jmcomic => 'JM${s.id}',
+      ComicSource.bika => 'BIKA:${s.id}',
+      ComicSource.ehentai => '${s.id}/${s.token}',
+    };
     Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('已复制 ID: $text')),
@@ -350,12 +609,21 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
   }
 
   void _triggerTagSearch(String namespace, String tag) {
+    final cleanTag = tag.trim();
+    if (cleanTag.isEmpty) return;
     final source = _vm.summary.source;
-    final query = source == ComicSource.ehentai
-        ? (tag.contains(' ') ? '$namespace:"$tag"' : '$namespace:$tag')
-        : tag;
+    final String query;
+    if (source == ComicSource.ehentai) {
+      final cleanNs = namespace.trim();
+      final quotedOrRaw = cleanTag.contains(' ') ? '"$cleanTag\$"' : '$cleanTag\$';
+      query = (cleanNs.isEmpty || cleanNs == 'misc')
+          ? quotedOrRaw
+          : '$cleanNs:$quotedOrRaw';
+    } else {
+      query = cleanTag;
+    }
     if (widget.onSearchTag != null) {
-      Navigator.of(context).pop();
+      Navigator.of(context).popUntil((route) => route.isFirst);
       widget.onSearchTag!(source, query);
     } else {
       Navigator.of(context).pop(query);
@@ -402,7 +670,7 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
               ],
             ),
             body: Padding(
-              padding: EdgeInsets.symmetric(horizontal: pageMargin),
+              padding: EdgeInsetsDirectional.symmetric(horizontal: pageMargin),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -410,9 +678,9 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                   SizedBox(
                     width: Md3Breakpoints.fixedPaneWidth(windowWidth),
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.only(
-                        top: Md3Spacing.s16,
-                        bottom: Md3Spacing.s32,
+                      padding: const EdgeInsetsDirectional.only(
+                        top: MD3Spacing.space200,
+                        bottom: MD3Spacing.space400,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -430,7 +698,9 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                               hasProgress: hasProgress,
                               progress: progress,
                             ),
-                            const SizedBox(height: Md3Spacing.s16),
+                            const SizedBox(height: Md3Spacing.s8),
+                            _buildSecondaryDiscoveryActions(),
+                            const SizedBox(height: Md3Spacing.s12),
                             _buildMetaCard(summary, detail),
                             if (detail.description.isNotEmpty) ...[
                               const SizedBox(height: Md3Spacing.s12),
@@ -458,11 +728,14 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
         }
 
         // Single-Pane Layout (< 840dp: Compact & Medium)
+        final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+        final heroExpandedHeight =
+            260.0 + (textScale - 1.0).clamp(0.0, 1.5) * 110.0;
         return Scaffold(
           body: CustomScrollView(
             slivers: [
               SliverAppBar(
-                expandedHeight: 260,
+                expandedHeight: heroExpandedHeight,
                 pinned: true,
                 actions: [
                   IconButton(
@@ -502,11 +775,11 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                       ),
                       SafeArea(
                         child: Padding(
-                          padding: EdgeInsets.fromLTRB(
+                          padding: EdgeInsetsDirectional.fromSTEB(
                             pageMargin,
                             56,
                             pageMargin,
-                            Md3Spacing.s16,
+                            MD3Spacing.space200,
                           ),
                           child: _buildHeroHeaderRow(
                             context,
@@ -535,11 +808,11 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                 )
               else if (detail != null)
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
+                  padding: EdgeInsetsDirectional.fromSTEB(
                     pageMargin,
-                    Md3Spacing.s8,
+                    MD3Spacing.space100,
                     pageMargin,
-                    Md3Spacing.s32,
+                    MD3Spacing.space400,
                   ),
                   sliver: SliverList.list(
                     children: [
@@ -548,7 +821,9 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                         hasProgress: hasProgress,
                         progress: progress,
                       ),
-                      const SizedBox(height: Md3Spacing.s16),
+                      const SizedBox(height: Md3Spacing.s8),
+                      _buildSecondaryDiscoveryActions(),
+                      const SizedBox(height: Md3Spacing.s12),
                       _buildMetaCard(summary, detail),
                       if (detail.description.isNotEmpty) ...[
                         const SizedBox(height: Md3Spacing.s12),
@@ -642,9 +917,13 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
               GestureDetector(
                 onLongPress: _copyId,
                 child: Text(
-                  summary.source == ComicSource.jmcomic
-                      ? 'JM${summary.id} · ${summary.author}'
-                      : 'GID ${summary.id} · ${detail?.uploader ?? summary.author}',
+                  switch (summary.source) {
+                    ComicSource.jmcomic => 'JM${summary.id} · ${summary.author}',
+                    ComicSource.bika =>
+                      'Bika · ${summary.author.isNotEmpty ? summary.author : (detail?.uploader ?? summary.id)}',
+                    ComicSource.ehentai =>
+                      'GID ${summary.id} · ${detail?.uploader ?? summary.author}',
+                  },
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.labelMedium?.copyWith(color: cs.primary),
@@ -662,26 +941,22 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
     required bool hasProgress,
     required ReadingProgress? progress,
   }) {
-    // Only ONE primary FilledButton per screen; secondary actions are tonal icon buttons.
+    // Only ONE primary FluidButton per screen; secondary actions are tonal icon buttons.
     return Row(
       children: [
         Expanded(
           flex: 3,
-          child: FilledButton.icon(
+          child: FluidButton(
+            label: hasProgress
+                ? '继续阅读 (${progress!.chapterTitle} · P.${progress.pageIndex + 1})'
+                : '开始阅读',
+            icon: hasProgress
+                ? Icons.play_arrow_rounded
+                : Icons.menu_book_rounded,
+            variant: FluidButtonVariant.filled,
+            size: FluidButtonSize.large,
+            expanded: true,
             onPressed: _handleStartOrContinue,
-            icon: Icon(
-              hasProgress
-                  ? Icons.play_arrow_rounded
-                  : Icons.menu_book_rounded,
-            ),
-            label: Text(
-              hasProgress
-                  ? '继续阅读 (${progress!.chapterTitle} · P.${progress.pageIndex + 1})'
-                  : '开始阅读',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Md3Typography.tabularFigures(null),
-            ),
           ),
         ),
         const SizedBox(width: Md3Spacing.s8),
@@ -689,10 +964,12 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
           tooltip: '收藏',
           onPressed: _showFavoriteDialog,
           icon: Icon(
-            _vm.isLocalFavorite
+            (_vm.isLocalFavorite || _vm.isCloudFavorite)
                 ? Icons.favorite_rounded
                 : Icons.favorite_border_rounded,
-            color: _vm.isLocalFavorite ? cs.error : null,
+            color: (_vm.isLocalFavorite || _vm.isCloudFavorite)
+                ? cs.error
+                : null,
           ),
         ),
         const SizedBox(width: Md3Spacing.s4),
@@ -705,52 +982,116 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
     );
   }
 
+  Widget _buildSecondaryDiscoveryActions() {
+    final cs = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final targets = CrossSourceMatcher.targetSourcesFor(_vm.summary.source)
+        .map((s) => s.displayName)
+        .join('、');
+
+    return SurfaceCard(
+      key: const Key('detail_cross_source_button'),
+      level: MD3SurfaceLevel.level1,
+      enableHoverLift: true,
+      cornerRadius: MD3Radius.medium,
+      padding: const EdgeInsetsDirectional.symmetric(
+        horizontal: MD3Spacing.space150,
+        vertical: MD3Spacing.space100,
+      ),
+      onTap: _openCrossSourceSearch,
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: cs.secondaryContainer,
+              borderRadius: BorderRadius.circular(MD3Radius.small),
+            ),
+            child: Icon(
+              Icons.travel_explore_rounded,
+              size: 18,
+              color: cs.onSecondaryContainer,
+            ),
+          ),
+          const SizedBox(width: MD3Spacing.space125),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '跨源找同本',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Md3Typography.emphasized(textTheme.titleSmall),
+                ),
+                Text(
+                  '在 $targets 中搜寻同本作品',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.labelSmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: MD3Spacing.space75),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 20,
+            color: cs.onSurfaceVariant,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMetaCard(ComicSummary summary, ComicDetail detail) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(Md3Spacing.s16),
-        child: Wrap(
-          spacing: Md3Spacing.s16,
-          runSpacing: Md3Spacing.s8,
-          children: [
-            if (summary.rating != null)
-              _MetaStat(
-                icon: Icons.star_rounded,
-                label:
-                    '${summary.rating!.toStringAsFixed(2)} (${detail.ratingCount})',
-              ),
-            if (summary.pageCount != null && summary.pageCount! > 0)
-              _MetaStat(
-                icon: Icons.collections_outlined,
-                label: '${summary.pageCount} 页',
-              ),
-            if (detail.views.isNotEmpty)
-              _MetaStat(
-                icon: Icons.visibility_outlined,
-                label: '${detail.views} 阅读',
-              ),
-            if (detail.likes.isNotEmpty)
-              _MetaStat(
-                icon: Icons.thumb_up_outlined,
-                label: '${detail.likes} 赞',
-              ),
-            if (detail.language.isNotEmpty)
-              _MetaStat(
-                icon: Icons.translate_rounded,
-                label: detail.language,
-              ),
-            if (detail.fileSize.isNotEmpty)
-              _MetaStat(
-                icon: Icons.sd_storage_outlined,
-                label: detail.fileSize,
-              ),
-            if (detail.posted.isNotEmpty)
-              _MetaStat(
-                icon: Icons.schedule_rounded,
-                label: detail.posted,
-              ),
-          ],
-        ),
+    return SurfaceCard(
+      level: MD3SurfaceLevel.level1,
+      padding: const EdgeInsetsDirectional.all(MD3Spacing.space200),
+      child: Wrap(
+        spacing: MD3Spacing.space200,
+        runSpacing: MD3Spacing.space100,
+        children: [
+          if (summary.rating != null)
+            _MetaStat(
+              icon: Icons.star_rounded,
+              label:
+                  '${summary.rating!.toStringAsFixed(2)} (${detail.ratingCount})',
+            ),
+          if (summary.pageCount != null && summary.pageCount! > 0)
+            _MetaStat(
+              icon: Icons.collections_outlined,
+              label: '${summary.pageCount} 页',
+            ),
+          if (detail.views.isNotEmpty)
+            _MetaStat(
+              icon: Icons.visibility_outlined,
+              label: '${detail.views} 阅读',
+            ),
+          if (detail.likes.isNotEmpty)
+            _MetaStat(
+              icon: Icons.thumb_up_outlined,
+              label: '${detail.likes} 赞',
+            ),
+          if (detail.language.isNotEmpty)
+            _MetaStat(
+              icon: Icons.translate_rounded,
+              label: detail.language,
+            ),
+          if (detail.fileSize.isNotEmpty)
+            _MetaStat(
+              icon: Icons.sd_storage_outlined,
+              label: detail.fileSize,
+            ),
+          if (detail.posted.isNotEmpty)
+            _MetaStat(
+              icon: Icons.schedule_rounded,
+              label: detail.posted,
+            ),
+        ],
       ),
     );
   }
@@ -760,13 +1101,12 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
     TextTheme textTheme,
     ComicDetail detail,
   ) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(Md3Spacing.s16),
-        child: Text(
-          detail.description,
-          style: textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-        ),
+    return SurfaceCard(
+      level: MD3SurfaceLevel.level1,
+      padding: const EdgeInsetsDirectional.all(MD3Spacing.space200),
+      child: Text(
+        detail.description,
+        style: textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
       ),
     );
   }
@@ -792,9 +1132,9 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
       return const SizedBox.shrink();
     }
     return ListView(
-      padding: const EdgeInsets.only(
-        top: Md3Spacing.s8,
-        bottom: Md3Spacing.s32,
+      padding: const EdgeInsetsDirectional.only(
+        top: MD3Spacing.space100,
+        bottom: MD3Spacing.space400,
       ),
       children: _buildDetailSections(
         context,
@@ -829,7 +1169,9 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
               ? widget.deps.tagTranslator.translateNamespace(ns)
               : ns;
           return Padding(
-            padding: const EdgeInsets.only(bottom: Md3Spacing.s12),
+            padding: const EdgeInsetsDirectional.only(
+              bottom: MD3Spacing.space150,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -863,7 +1205,9 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
         }),
       ],
 
-      if (summary.source == ComicSource.jmcomic && detail.chapters.isNotEmpty) ...[
+      if ((summary.source == ComicSource.jmcomic ||
+              summary.source == ComicSource.bika) &&
+          detail.chapters.isNotEmpty) ...[
         const SizedBox(height: Md3Spacing.s16),
         Text(
           '章节列表 (${detail.chapters.length})',
@@ -940,13 +1284,13 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                         preview: prev,
                         httpClient: widget.deps.httpClient,
                       ),
-                      Positioned(
-                        right: Md3Spacing.s4,
-                        bottom: Md3Spacing.s4,
+                      PositionedDirectional(
+                        end: MD3Spacing.space50,
+                        bottom: MD3Spacing.space50,
                         child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: Md3Spacing.s8,
-                            vertical: Md3Spacing.s2,
+                          padding: const EdgeInsetsDirectional.symmetric(
+                            horizontal: MD3Spacing.space100,
+                            vertical: MD3Spacing.space25,
                           ),
                           decoration: BoxDecoration(
                             color: Colors.black.withValues(alpha: 0.72),
@@ -997,7 +1341,8 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
             ),
           ),
           const Spacer(),
-          if (summary.source == ComicSource.jmcomic)
+          if (summary.source == ComicSource.jmcomic ||
+              summary.source == ComicSource.bika)
             TextButton.icon(
               onPressed: () async {
                 final messenger = ScaffoldMessenger.of(context);
@@ -1026,7 +1371,7 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                   ),
                 );
                 if (ok == true) {
-                  final err = await _vm.postJmComment(ctrl.text);
+                  final err = await _vm.postComment(ctrl.text);
                   if (mounted) {
                     messenger.showSnackBar(
                       SnackBar(content: Text(err ?? '评论已发表')),
@@ -1047,10 +1392,13 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
         )
       else
         ...detail.comments.take(20).map(
-              (c) => Card(
-                margin: const EdgeInsets.only(bottom: Md3Spacing.s8),
-                child: Padding(
-                  padding: const EdgeInsets.all(Md3Spacing.s12),
+              (c) => Padding(
+                padding: const EdgeInsetsDirectional.only(
+                  bottom: MD3Spacing.space100,
+                ),
+                child: SurfaceCard(
+                  level: MD3SurfaceLevel.level1,
+                  padding: const EdgeInsetsDirectional.all(MD3Spacing.space150),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1063,24 +1411,10 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                             ),
                           ),
                           if (c.level.isNotEmpty) ...[
-                            const SizedBox(width: Md3Spacing.s8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: Md3Spacing.s8,
-                                vertical: Md3Spacing.s2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: cs.secondaryContainer,
-                                borderRadius: BorderRadius.circular(
-                                  Md3Shapes.extraSmall,
-                                ),
-                              ),
-                              child: Text(
-                                c.level,
-                                style: textTheme.labelSmall?.copyWith(
-                                  color: cs.onSecondaryContainer,
-                                ),
-                              ),
+                            const SizedBox(width: MD3Spacing.space100),
+                            StatusBadge(
+                              label: c.level,
+                              tone: AuraStatusTone.info,
                             ),
                           ],
                           const Spacer(),
@@ -1120,35 +1454,33 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
           style: Md3Typography.emphasized(textTheme.titleSmall),
         ),
         const SizedBox(height: Md3Spacing.s12),
-        SizedBox(
+        DesktopHorizontalCardRail(
           height: 230,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: detail.related.length,
-            separatorBuilder: (_, _) =>
-                const SizedBox(width: Md3Spacing.cardHorizontalGap),
-            itemBuilder: (_, i) {
-              final item = detail.related[i];
-              return SizedBox(
-                width: 140,
-                child: ComicCard(
-                  comic: item,
-                  httpClient: widget.deps.httpClient,
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ComicDetailScreen(
-                          deps: widget.deps,
-                          summary: item,
-                          onSearchTag: widget.onSearchTag,
-                        ),
+          itemSpacing: Md3Spacing.cardHorizontalGap,
+          itemCount: detail.related.length,
+          itemBuilder: (_, i) {
+            final item = detail.related[i];
+            return SizedBox(
+              width: 140,
+              child: ComicCard(
+                comic: item,
+                httpClient: widget.deps.httpClient,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ComicDetailScreen(
+                        deps: widget.deps,
+                        summary: item,
+                        onSearchTag: widget.onSearchTag,
+                        onSearchScope: widget.onSearchScope,
+                        onOpenSettings: widget.onOpenSettings,
                       ),
-                    );
-                  },
-                ),
-              );
-            },
-          ),
+                    ),
+                  );
+                },
+              ),
+            );
+          },
         ),
       ],
     ];

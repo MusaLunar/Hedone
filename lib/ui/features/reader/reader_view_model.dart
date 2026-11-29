@@ -1,12 +1,16 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../core/app_dependencies.dart';
+import '../../../data/bika/bika_api_service.dart';
+import '../../../data/ehentai/eh_parser.dart';
 import '../../../domain/models/comic_item.dart';
 import '../../../domain/models/comic_source.dart';
 import '../../../domain/models/download_task.dart';
 import '../../../domain/models/reader_models.dart';
+import '../../widgets/jm_descrambled_image.dart';
 
 class ReaderViewModel extends ChangeNotifier {
   ReaderViewModel({
@@ -35,9 +39,43 @@ class ReaderViewModel extends ChangeNotifier {
 
   String? _ehShowKey;
   final Map<int, String> _ehTokenMap = {};
-  final Set<int> _loadedPreviewPages = {0};
+  final Map<int, Future<void>> _previewPageLoads = {};
   final Set<int> _resolvingIndices = {};
   int _ehPerPreviewPage = 20;
+  int _readingDirection = 1;
+  int _chapterGeneration = 0;
+  CancelToken _preloadCancelToken = CancelToken();
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _preloadCancelToken.cancel();
+    super.dispose();
+  }
+
+  /// Computes the upcoming page indices to preload based on reading direction
+  /// and mode (clamping preload window to 3..5 pages).
+  static List<int> computePreloadIndices({
+    required int currentIndex,
+    required int totalPages,
+    required int preloadCount,
+    required int direction,
+    required ReaderMode mode,
+  }) {
+    if (totalPages <= 0) return const [];
+    final count = preloadCount.clamp(3, 5);
+    final dir = direction < 0 ? -1 : 1;
+    final startStep = (mode == ReaderMode.doublePage && dir > 0) ? 2 : 1;
+    final targets = <int>[];
+    for (var step = 0; step < count; step++) {
+      final idx = currentIndex + dir * (startStep + step);
+      if (idx >= 0 && idx < totalPages) {
+        targets.add(idx);
+      }
+    }
+    return targets;
+  }
 
   ReaderMode get mode => _mode;
   ComicChapter? get currentChapter => _currentChapter;
@@ -48,8 +86,11 @@ class ReaderViewModel extends ChangeNotifier {
 
   List<ComicChapter> get chapters => detail?.chapters ?? const [];
 
+  bool get _hasChapterSource =>
+      summary.source == ComicSource.jmcomic || summary.source == ComicSource.bika;
+
   bool get hasPrevChapter {
-    if (summary.source != ComicSource.jmcomic || chapters.length <= 1) {
+    if (!_hasChapterSource || chapters.length <= 1) {
       return false;
     }
     final idx = chapters.indexWhere((c) => c.id == _currentChapter?.id);
@@ -57,7 +98,7 @@ class ReaderViewModel extends ChangeNotifier {
   }
 
   bool get hasNextChapter {
-    if (summary.source != ComicSource.jmcomic || chapters.length <= 1) {
+    if (!_hasChapterSource || chapters.length <= 1) {
       return false;
     }
     final idx = chapters.indexWhere((c) => c.id == _currentChapter?.id);
@@ -78,6 +119,10 @@ class ReaderViewModel extends ChangeNotifier {
   }
 
   Future<void> _loadCurrentSourcePages({bool resetPageIndex = true}) async {
+    _chapterGeneration++;
+    _preloadCancelToken.cancel();
+    _preloadCancelToken = CancelToken();
+    _readingDirection = 1;
     _isLoadingChapter = true;
     _error = null;
     if (resetPageIndex) _currentPageIndex = 0;
@@ -104,7 +149,17 @@ class ReaderViewModel extends ChangeNotifier {
       } else if (summary.source == ComicSource.jmcomic) {
         final payload = await deps.jmRepo.fetchChapterPages(chapterId);
         _pages = payload.pages;
+      } else if (summary.source == ComicSource.bika) {
+        final order =
+            int.tryParse(_currentChapter?.sort ?? '') ??
+            ((_currentChapter?.index ?? 0) + 1);
+        _pages = await deps.bikaRepo.fetchChapterPages(
+          comicId: summary.id,
+          order: order,
+        );
       } else {
+        _ehTokenMap.clear();
+        _previewPageLoads.clear();
         var resolvedDetail = detail;
         resolvedDetail ??= await deps.ehRepo.fetchDetail(
           summary.id,
@@ -112,6 +167,7 @@ class ReaderViewModel extends ChangeNotifier {
         );
         if (resolvedDetail.previews.isNotEmpty) {
           _ehPerPreviewPage = resolvedDetail.previews.length >= 40 ? 40 : 20;
+          _previewPageLoads[0] = Future<void>.value();
           for (final item in resolvedDetail.previews) {
             _ehTokenMap[item.pageNumber] = item.pageToken;
           }
@@ -131,8 +187,8 @@ class ReaderViewModel extends ChangeNotifier {
       }
 
       _saveProgress();
-      if (summary.source == ComicSource.ehentai && _pages.isNotEmpty) {
-        unawaited(_prefetchEhWindow(_currentPageIndex));
+      if (_pages.isNotEmpty) {
+        triggerDirectionalPreload(_currentPageIndex);
       }
     } catch (e) {
       _error = e.toString();
@@ -171,11 +227,10 @@ class ReaderViewModel extends ChangeNotifier {
   void onPageChanged(int index) {
     if (index < 0 || index >= _pages.length) return;
     if (_currentPageIndex == index) return;
+    _readingDirection = index >= _currentPageIndex ? 1 : -1;
     _currentPageIndex = index;
     _saveProgress();
-    if (summary.source == ComicSource.ehentai) {
-      unawaited(_prefetchEhWindow(index));
-    }
+    triggerDirectionalPreload(index);
     notifyListeners();
   }
 
@@ -196,11 +251,91 @@ class ReaderViewModel extends ChangeNotifier {
     );
   }
 
-  Future<void> _prefetchEhWindow(int center) async {
-    final targets = [center, center + 1, center + 2, center + 3];
+  void triggerDirectionalPreload(int anchorIndex) {
+    if (_disposed || _pages.isEmpty) return;
+    final targets = computePreloadIndices(
+      currentIndex: anchorIndex,
+      totalPages: _pages.length,
+      preloadCount: deps.store.readerPreloadCount,
+      direction: _readingDirection,
+      mode: _mode,
+    );
+    final token = _preloadCancelToken;
+    final gen = _chapterGeneration;
+
+    if (summary.source == ComicSource.ehentai) {
+      unawaited(() async {
+        await ensureEhPageResolved(anchorIndex);
+        if (_disposed || gen != _chapterGeneration || token.isCancelled) return;
+        final anchorPage = _pages[anchorIndex];
+        if ((anchorPage.localFilePath ?? '').isEmpty &&
+            (anchorPage.imageUrl ?? '').isNotEmpty) {
+          unawaited(
+            prefetchHedoneImage(
+              url: anchorPage.imageUrl!,
+              httpClient: deps.httpClient,
+              headers: deps.ehApi.buildImageHeaders(
+                anchorPage.imageUrl!,
+                useExHentai: deps.ehRepo.isExHentai,
+                referer: anchorPage.ehPageUrl,
+              ),
+              cancelToken: token,
+            ),
+          );
+        }
+        for (final idx in targets) {
+          if (_disposed || gen != _chapterGeneration || token.isCancelled) {
+            return;
+          }
+          await ensureEhPageResolved(idx);
+          if (_disposed || gen != _chapterGeneration || token.isCancelled) {
+            return;
+          }
+          final page = _pages[idx];
+          if ((page.localFilePath ?? '').isEmpty &&
+              (page.imageUrl ?? '').isNotEmpty) {
+            unawaited(
+              prefetchHedoneImage(
+                url: page.imageUrl!,
+                httpClient: deps.httpClient,
+                headers: deps.ehApi.buildImageHeaders(
+                  page.imageUrl!,
+                  useExHentai: deps.ehRepo.isExHentai,
+                  referer: page.ehPageUrl,
+                ),
+                cancelToken: token,
+              ),
+            );
+          }
+        }
+      }());
+      return;
+    }
+
     for (final idx in targets) {
-      if (idx >= 0 && idx < _pages.length) {
-        unawaited(ensureEhPageResolved(idx));
+      final page = _pages[idx];
+      if ((page.localFilePath ?? '').isNotEmpty) continue;
+      final url = page.imageUrl ?? '';
+      if (url.isEmpty) continue;
+      if (summary.source == ComicSource.jmcomic) {
+        unawaited(
+          prefetchJmDescrambledImage(
+            chapterId: page.chapterId,
+            imageUrl: url,
+            scrambleId: page.scrambleId,
+            httpClient: deps.httpClient,
+            cancelToken: token,
+          ),
+        );
+      } else if (summary.source == ComicSource.bika) {
+        unawaited(
+          prefetchHedoneImage(
+            url: url,
+            httpClient: deps.httpClient,
+            headers: BikaApiService.buildImageHeaders(),
+            cancelToken: token,
+          ),
+        );
       }
     }
   }
@@ -226,12 +361,11 @@ class ReaderViewModel extends ChangeNotifier {
     _pages[index] = current.copyWith(isLoading: true, clearError: true);
     notifyListeners();
 
-    try {
-      var pToken = current.ehPageToken ?? _ehTokenMap[current.pageNumber];
-      if (pToken == null || pToken.isEmpty) {
-        final previewPageIdx = (current.pageNumber - 1) ~/ _ehPerPreviewPage;
-        if (!_loadedPreviewPages.contains(previewPageIdx)) {
-          _loadedPreviewPages.add(previewPageIdx);
+    Future<void> loadPreviewPageIndex(int previewPageIdx) {
+      final existing = _previewPageLoads[previewPageIdx];
+      if (existing != null) return existing;
+      final fut = () async {
+        try {
           final previews = await deps.ehRepo.fetchPreviewPage(
             gid: summary.id,
             token: summary.token,
@@ -240,12 +374,34 @@ class ReaderViewModel extends ChangeNotifier {
           for (final pItem in previews) {
             _ehTokenMap[pItem.pageNumber] = pItem.pageToken;
           }
-          pToken = _ehTokenMap[current.pageNumber];
+        } catch (e) {
+          _previewPageLoads.remove(previewPageIdx);
+          rethrow;
+        }
+      }();
+      _previewPageLoads[previewPageIdx] = fut;
+      return fut;
+    }
+
+    try {
+      var pToken = current.ehPageToken ?? _ehTokenMap[current.pageNumber];
+      if (pToken == null || pToken.isEmpty) {
+        final previewPageIdx = (current.pageNumber - 1) ~/ _ehPerPreviewPage;
+        await loadPreviewPageIndex(previewPageIdx);
+        pToken = _ehTokenMap[current.pageNumber];
+
+        if (pToken == null || pToken.isEmpty) {
+          final altPerPage = _ehPerPreviewPage == 20 ? 40 : 20;
+          final altIdx = (current.pageNumber - 1) ~/ altPerPage;
+          if (altIdx != previewPageIdx) {
+            await loadPreviewPageIndex(altIdx);
+            pToken = _ehTokenMap[current.pageNumber];
+          }
         }
       }
 
       if (pToken == null || pToken.isEmpty) {
-        throw StateError('无法定位第 ${current.pageNumber} 页令牌');
+        throw EhParseException('无法定位第 ${current.pageNumber} 页令牌');
       }
 
       final resolved = await deps.ehRepo.resolvePageImage(
@@ -284,7 +440,9 @@ class ReaderViewModel extends ChangeNotifier {
       );
     } finally {
       _resolvingIndices.remove(index);
-      notifyListeners();
+      if (!_disposed) {
+        notifyListeners();
+      }
     }
   }
 }

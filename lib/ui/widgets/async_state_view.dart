@@ -1,13 +1,19 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/md3_tokens.dart';
+import '../prism/aura_components.dart';
 
 /// M3 Skeleton Loader grid (`01-Foundations/motion.md`: diagonal top-left to bottom-right pulse).
 class Md3SkeletonGrid extends StatefulWidget {
   const Md3SkeletonGrid({
     super.key,
     this.itemCount = 12,
-    this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 24),
+    this.padding = const EdgeInsetsDirectional.fromSTEB(
+      MD3Spacing.space200,
+      MD3Spacing.space100,
+      MD3Spacing.space200,
+      MD3Spacing.space300,
+    ),
   });
 
   final int itemCount;
@@ -26,8 +32,20 @@ class _Md3SkeletonGridState extends State<Md3SkeletonGrid>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1400),
+      duration: MD3Duration.extraLong4,
     )..repeat(reverse: true);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      if (_controller.isAnimating) {
+        _controller.stop();
+      }
+    } else if (!_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    }
   }
 
   @override
@@ -40,6 +58,13 @@ class _Md3SkeletonGridState extends State<Md3SkeletonGrid>
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.circular(MD3Radius.medium),
+      side: BorderSide(
+        color: cs.outlineVariant.withValues(alpha: 0.35),
+        width: 0.8,
+      ),
+    );
 
     return GridView.builder(
       padding: widget.padding,
@@ -52,52 +77,61 @@ class _Md3SkeletonGridState extends State<Md3SkeletonGrid>
       ),
       itemCount: widget.itemCount,
       itemBuilder: (_, index) {
-        return AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) {
-            final phase = disableAnim
-                ? 0.5
-                : ((_controller.value + (index % 4) * 0.14) % 1.0);
-            final alpha = 0.45 + 0.35 * (1.0 - (phase - 0.5).abs() * 2.0);
-            return Card(
-              color: cs.surfaceContainerLow,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Container(
-                      color: cs.surfaceContainerHighest.withValues(alpha: alpha),
+        return RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final phase = disableAnim
+                  ? 0.5
+                  : ((_controller.value + (index % 4) * 0.14) % 1.0);
+              final alpha = 0.45 + 0.35 * (1.0 - (phase - 0.5).abs() * 2.0);
+              return Material(
+                color: MD3SurfaceLevel.level1.resolve(cs),
+                surfaceTintColor: Colors.transparent,
+                shape: shape,
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Container(
+                        color: cs.surfaceContainerHighest.withValues(alpha: alpha),
+                      ),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.all(Md3Spacing.s12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          height: 12,
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            color: cs.surfaceContainerHigh.withValues(alpha: alpha),
-                            borderRadius: BorderRadius.circular(Md3Shapes.extraSmall),
+                    Padding(
+                      padding: const EdgeInsetsDirectional.all(MD3Spacing.space150),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            height: 12,
+                            width: double.infinity,
+                            decoration: BoxDecoration(
+                              color: cs.surfaceContainerHigh.withValues(alpha: alpha),
+                              borderRadius: BorderRadius.circular(
+                                MD3Radius.extraSmall,
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: Md3Spacing.s8),
-                        Container(
-                          height: 10,
-                          width: 90,
-                          decoration: BoxDecoration(
-                            color: cs.surfaceContainerHigh.withValues(alpha: alpha),
-                            borderRadius: BorderRadius.circular(Md3Shapes.extraSmall),
+                          const SizedBox(height: MD3Spacing.space100),
+                          Container(
+                            height: 10,
+                            width: 90,
+                            decoration: BoxDecoration(
+                              color: cs.surfaceContainerHigh.withValues(alpha: alpha),
+                              borderRadius: BorderRadius.circular(
+                                MD3Radius.extraSmall,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            );
-          },
+                  ],
+                ),
+              );
+            },
+          ),
         );
       },
     );
@@ -140,12 +174,12 @@ class AsyncStatePlaceholder extends StatelessWidget {
       }
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(Md3Spacing.s32),
+          padding: const EdgeInsetsDirectional.all(MD3Spacing.space400),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               const CircularProgressIndicator(),
-              const SizedBox(height: Md3Spacing.s16),
+              const SizedBox(height: MD3Spacing.space200),
               Text('正在加载漫画数据...', style: textTheme.bodyMedium),
             ],
           ),
@@ -156,47 +190,50 @@ class AsyncStatePlaceholder extends StatelessWidget {
     if (error != null && isEmpty) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(Md3Spacing.s24),
+          padding: const EdgeInsetsDirectional.all(MD3Spacing.space300),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
-            child: Card(
-              color: cs.errorContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(Md3Spacing.s24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.cloud_off_rounded,
-                      size: 40,
+            child: SurfaceCard(
+              backgroundColor: cs.errorContainer,
+              borderSide: BorderSide(
+                color: cs.error.withValues(alpha: 0.35),
+                width: 0.8,
+              ),
+              padding: const EdgeInsetsDirectional.all(MD3Spacing.space300),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.cloud_off_rounded,
+                    size: 40,
+                    color: cs.onErrorContainer,
+                  ),
+                  const SizedBox(height: MD3Spacing.space150),
+                  Text(
+                    '加载失败',
+                    style: textTheme.titleMedium?.copyWith(
+                      color: cs.onErrorContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: MD3Spacing.space100),
+                  Text(
+                    error!,
+                    textAlign: TextAlign.center,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
                       color: cs.onErrorContainer,
                     ),
-                    const SizedBox(height: Md3Spacing.s12),
-                    Text(
-                      '加载失败',
-                      style: textTheme.titleMedium?.copyWith(
-                        color: cs.onErrorContainer,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: Md3Spacing.s8),
-                    Text(
-                      error!,
-                      textAlign: TextAlign.center,
-                      maxLines: 4,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: cs.onErrorContainer,
-                      ),
-                    ),
-                    const SizedBox(height: Md3Spacing.s16),
-                    FilledButton.icon(
-                      onPressed: onRetry,
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: const Text('重新加载'),
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: MD3Spacing.space200),
+                  FluidButton(
+                    label: '重新加载',
+                    icon: Icons.refresh_rounded,
+                    variant: FluidButtonVariant.destructive,
+                    onPressed: onRetry,
+                  ),
+                ],
               ),
             ),
           ),
@@ -207,41 +244,46 @@ class AsyncStatePlaceholder extends StatelessWidget {
     if (isEmpty) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(Md3Spacing.s32),
+          padding: const EdgeInsetsDirectional.all(MD3Spacing.space300),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 380),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.auto_stories_outlined,
-                  size: 48,
-                  color: cs.onSurfaceVariant,
-                ),
-                const SizedBox(height: Md3Spacing.s12),
-                Text(
-                  emptyTitle,
-                  textAlign: TextAlign.center,
-                  style: textTheme.titleMedium,
-                ),
-                if (emptySubtitle.isNotEmpty) ...[
-                  const SizedBox(height: Md3Spacing.s4),
+            child: SurfaceCard(
+              level: MD3SurfaceLevel.level1,
+              padding: const EdgeInsetsDirectional.all(MD3Spacing.space300),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.auto_stories_outlined,
+                    size: 44,
+                    color: cs.onSurfaceVariant,
+                  ),
+                  const SizedBox(height: MD3Spacing.space150),
                   Text(
-                    emptySubtitle,
+                    emptyTitle,
                     textAlign: TextAlign.center,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: cs.onSurfaceVariant,
+                    style: textTheme.titleMedium,
+                  ),
+                  if (emptySubtitle.isNotEmpty) ...[
+                    const SizedBox(height: MD3Spacing.space50),
+                    Text(
+                      emptySubtitle,
+                      textAlign: TextAlign.center,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
                     ),
-                  ),
+                  ],
+                  if (actionLabel != null && onAction != null) ...[
+                    const SizedBox(height: MD3Spacing.space200),
+                    FluidButton(
+                      label: actionLabel!,
+                      variant: FluidButtonVariant.tonal,
+                      onPressed: onAction,
+                    ),
+                  ],
                 ],
-                if (actionLabel != null && onAction != null) ...[
-                  const SizedBox(height: Md3Spacing.s16),
-                  FilledButton.tonal(
-                    onPressed: onAction,
-                    child: Text(actionLabel!),
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
         ),
@@ -266,45 +308,43 @@ class InlineErrorBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Material(
-      color: cs.errorContainer,
-      borderRadius: BorderRadius.circular(Md3Shapes.medium),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: Md3Spacing.s16,
-          vertical: Md3Spacing.s8,
-        ),
-        child: Row(
-          children: [
-            Icon(
-              Icons.warning_amber_rounded,
-              color: cs.onErrorContainer,
-              size: 20,
+    return SurfaceCard(
+      backgroundColor: cs.errorContainer,
+      cornerRadius: MD3Radius.medium,
+      borderSide: BorderSide(
+        color: cs.error.withValues(alpha: 0.30),
+        width: 0.8,
+      ),
+      padding: const EdgeInsetsDirectional.symmetric(
+        horizontal: MD3Spacing.space200,
+        vertical: MD3Spacing.space100,
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            color: cs.onErrorContainer,
+            size: 20,
+          ),
+          const SizedBox(width: MD3Spacing.space150),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: cs.onErrorContainer),
             ),
-            const SizedBox(width: Md3Spacing.s12),
-            Expanded(
-              child: Text(
-                message,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: cs.onErrorContainer),
-              ),
-            ),
-            TextButton(
-              onPressed: onRetry,
-              child: Text(
-                '重试',
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: cs.onErrorContainer,
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-            ),
-          ],
-        ),
+          ),
+          FluidButton(
+            label: '重试',
+            size: FluidButtonSize.compact,
+            variant: FluidButtonVariant.ghost,
+            onPressed: onRetry,
+          ),
+        ],
       ),
     );
   }

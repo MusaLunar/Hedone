@@ -6,6 +6,7 @@ import '../../../core/theme/md3_tokens.dart';
 import '../../../core/utils/jm_id_extractor.dart';
 import '../../../domain/models/comic_item.dart';
 import '../../../domain/models/comic_source.dart';
+import '../../prism/aura_components.dart';
 import '../../widgets/md3_segmented_list.dart';
 import '../detail/comic_detail_screen.dart';
 
@@ -36,10 +37,14 @@ class JmBatchImportScreen extends StatefulWidget {
     super.key,
     required this.deps,
     this.onSearchTag,
+    this.onSearchScope,
+    this.onOpenSettings,
   });
 
   final AppDependencies deps;
   final void Function(ComicSource source, String tagQuery)? onSearchTag;
+  final void Function(SourceScope scope, String query)? onSearchScope;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<JmBatchImportScreen> createState() => _JmBatchImportScreenState();
@@ -295,6 +300,8 @@ class _JmBatchImportScreenState extends State<JmBatchImportScreen> {
           deps: widget.deps,
           summary: item.summary ?? _fallbackSummary(item.id),
           onSearchTag: widget.onSearchTag,
+          onSearchScope: widget.onSearchScope,
+          onOpenSettings: widget.onOpenSettings,
         ),
       ),
     );
@@ -313,11 +320,11 @@ class _JmBatchImportScreenState extends State<JmBatchImportScreen> {
     final allSelected =
         _candidates.isNotEmpty && _candidates.every((c) => c.selected);
 
-    const switchTilePadding = EdgeInsets.only(
-      left: Md3Spacing.s16,
-      right: Md3Spacing.s24,
-      top: Md3Spacing.s4,
-      bottom: Md3Spacing.s4,
+    const switchTilePadding = EdgeInsetsDirectional.only(
+      start: MD3Spacing.space200,
+      end: MD3Spacing.space300,
+      top: MD3Spacing.space50,
+      bottom: MD3Spacing.space50,
     );
 
     return Scaffold(
@@ -328,11 +335,11 @@ class _JmBatchImportScreenState extends State<JmBatchImportScreen> {
         ),
       ),
       body: ListView(
-        padding: EdgeInsets.fromLTRB(
+        padding: EdgeInsetsDirectional.fromSTEB(
           pageMargin,
-          Md3Spacing.s8,
+          MD3Spacing.space100,
           pageMargin,
-          Md3Spacing.s32,
+          MD3Spacing.space400,
         ),
         children: [
           Center(
@@ -341,52 +348,53 @@ class _JmBatchImportScreenState extends State<JmBatchImportScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(Md3Spacing.s16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '粘贴含 JM 车牌号、链接或混排文本',
-                                  style: Md3Typography.emphasized(
-                                    theme.textTheme.titleSmall,
-                                  ),
+                  SurfaceCard(
+                    level: MD3SurfaceLevel.level1,
+                    padding: const EdgeInsetsDirectional.all(
+                      MD3Spacing.space200,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '粘贴含 JM 车牌号、链接或混排文本',
+                                style: Md3Typography.emphasized(
+                                  theme.textTheme.titleSmall,
                                 ),
                               ),
-                              TextButton.icon(
-                                onPressed:
-                                    _isImporting ? null : _pasteFromClipboard,
-                                icon: const Icon(
-                                  Icons.content_paste_go_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('粘贴'),
-                              ),
-                              TextButton(
-                                onPressed: _isImporting ? null : _clearInput,
-                                child: const Text('清空'),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: Md3Spacing.s8),
-                          TextField(
-                            key: const Key('jm_batch_input'),
-                            controller: _inputCtrl,
-                            enabled: !_isImporting,
-                            minLines: 4,
-                            maxLines: 8,
-                            onChanged: _syncFromText,
-                            decoration: const InputDecoration(
-                              hintText:
-                                  '支持示例：\nJM422866 / 车牌号：512345 / https://18comic.vip/album/654321\n或直接粘贴包含多组编号的推荐文本',
                             ),
+                            TextButton.icon(
+                              onPressed:
+                                  _isImporting ? null : _pasteFromClipboard,
+                              icon: const Icon(
+                                Icons.content_paste_go_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('粘贴'),
+                            ),
+                            TextButton(
+                              onPressed: _isImporting ? null : _clearInput,
+                              child: const Text('清空'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: MD3Spacing.space100),
+                        TextField(
+                          key: const Key('jm_batch_input'),
+                          controller: _inputCtrl,
+                          enabled: !_isImporting,
+                          minLines: 4,
+                          maxLines: 8,
+                          onChanged: _syncFromText,
+                          decoration: const InputDecoration(
+                            hintText:
+                                '支持示例：\nJM422866 / 车牌号：512345 / https://18comic.vip/album/654321\n或直接粘贴包含多组编号的推荐文本',
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
 
@@ -480,72 +488,70 @@ class _JmBatchImportScreenState extends State<JmBatchImportScreen> {
                   ),
 
                   if (_isImporting) ...[
-                    Card(
-                      color: cs.surfaceContainerLow,
-                      child: Padding(
-                        padding: const EdgeInsets.all(Md3Spacing.s16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '正在处理 $_processed / $_totalToImport',
-                                    style: Md3Typography.tabularFigures(
-                                      theme.textTheme.labelLarge,
-                                    ),
-                                  ),
+                    SurfaceCard(
+                      level: MD3SurfaceLevel.level1,
+                      padding: const EdgeInsetsDirectional.all(
+                        MD3Spacing.space200,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '正在处理 $_processed / $_totalToImport',
+                                  style: theme.textTheme.labelLarge?.tabular,
                                 ),
-                                TextButton(
-                                  onPressed: () =>
-                                      setState(() => _cancelRequested = true),
-                                  child: const Text('停止'),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: Md3Spacing.s8),
-                            LinearProgressIndicator(
-                              value: _totalToImport > 0
-                                  ? _processed / _totalToImport
-                                  : null,
-                            ),
-                          ],
-                        ),
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    setState(() => _cancelRequested = true),
+                                child: const Text('停止'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: MD3Spacing.space100),
+                          LinearProgressIndicator(
+                            value: _totalToImport > 0
+                                ? _processed / _totalToImport
+                                : null,
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: Md3Spacing.s8),
+                    const SizedBox(height: MD3Spacing.space100),
                   ],
 
                   if (_candidates.isEmpty)
-                    Card(
-                      color: cs.surfaceContainerLow,
-                      child: Padding(
-                        padding: const EdgeInsets.all(Md3Spacing.s24),
-                        child: Column(
-                          children: [
-                            Icon(
-                              Icons.manage_search_rounded,
-                              size: 40,
-                              color: cs.primary,
+                    SurfaceCard(
+                      level: MD3SurfaceLevel.level1,
+                      padding: const EdgeInsetsDirectional.all(
+                        MD3Spacing.space300,
+                      ),
+                      child: Column(
+                        children: [
+                          Icon(
+                            Icons.manage_search_rounded,
+                            size: 40,
+                            color: cs.primary,
+                          ),
+                          const SizedBox(height: MD3Spacing.space150),
+                          Text(
+                            '等待输入或粘贴内容',
+                            style: Md3Typography.emphasized(
+                              theme.textTheme.titleSmall,
                             ),
-                            const SizedBox(height: Md3Spacing.s12),
-                            Text(
-                              '等待输入或粘贴内容',
-                              style: Md3Typography.emphasized(
-                                theme.textTheme.titleSmall,
-                              ),
+                          ),
+                          const SizedBox(height: MD3Spacing.space50),
+                          Text(
+                            '自动过滤日期、E-Hentai 画廊链接与长数字，提取有效 JM 编号并去重。',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
                             ),
-                            const SizedBox(height: Md3Spacing.s4),
-                            Text(
-                              '自动过滤日期、E-Hentai 画廊链接与长数字，提取有效 JM 编号并去重。',
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     )
                   else
@@ -571,14 +577,22 @@ class _JmBatchImportScreenState extends State<JmBatchImportScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: Material(
-        color: cs.surfaceContainer,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          color: MD3SurfaceLevel.level2.resolve(cs),
+          border: Border(
+            top: BorderSide(
+              color: cs.outlineVariant.withValues(alpha: 0.45),
+              width: 0.8,
+            ),
+          ),
+        ),
         child: SafeArea(
           top: false,
           child: Padding(
-            padding: EdgeInsets.symmetric(
+            padding: EdgeInsetsDirectional.symmetric(
               horizontal: pageMargin,
-              vertical: Md3Spacing.s12,
+              vertical: MD3Spacing.space150,
             ),
             child: Center(
               heightFactor: 1,
@@ -635,34 +649,26 @@ class _CandidateRow extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
-    String? statusText;
-    Color statusColor = cs.onSurfaceVariant;
+    (String, AuraStatusTone, bool)? statusBadge;
+    String? errorDetail;
     switch (item.status) {
       case _BatchCandidateStatus.idle:
         break;
       case _BatchCandidateStatus.fetching:
-        statusText = '正在获取详情...';
-        statusColor = cs.primary;
+        statusBadge = ('获取详情', AuraStatusTone.info, true);
       case _BatchCandidateStatus.saved:
-        statusText = '已收藏';
-        statusColor = cs.primary;
+        statusBadge = ('已收藏', AuraStatusTone.ok, false);
       case _BatchCandidateStatus.savedFallback:
-        statusText = '已保存占位';
-        statusColor = cs.secondary;
+        statusBadge = ('已保存占位', AuraStatusTone.warning, false);
       case _BatchCandidateStatus.failed:
-        statusText = '失败：${item.errorMessage ?? "无法获取"}';
-        statusColor = cs.error;
+        statusBadge = ('获取失败', AuraStatusTone.error, false);
+        errorDetail = item.errorMessage;
     }
 
     return InkWell(
       onTap: enabled ? onToggleSelected : null,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          Md3Spacing.s8,
-          Md3Spacing.s8,
-          Md3Spacing.s8,
-          Md3Spacing.s8,
-        ),
+        padding: const EdgeInsetsDirectional.all(MD3Spacing.space100),
         child: Row(
           children: [
             Checkbox(
@@ -674,41 +680,39 @@ class _CandidateRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Wrap(
-                    spacing: Md3Spacing.s8,
-                    runSpacing: Md3Spacing.s4,
+                    spacing: MD3Spacing.space100,
+                    runSpacing: MD3Spacing.space50,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: Md3Spacing.s8,
-                          vertical: Md3Spacing.s2,
+                        padding: const EdgeInsetsDirectional.symmetric(
+                          horizontal: MD3Spacing.space100,
+                          vertical: MD3Spacing.space25,
                         ),
                         decoration: BoxDecoration(
                           color: cs.primaryContainer,
                           borderRadius: BorderRadius.circular(
-                            Md3Shapes.extraSmall,
+                            MD3Radius.extraSmall,
                           ),
                         ),
                         child: Text(
                           'JM${item.id}',
-                          style: Md3Typography.tabularFigures(
-                            Md3Typography.emphasized(
-                              theme.textTheme.labelSmall?.copyWith(
-                                color: cs.onPrimaryContainer,
-                              ),
+                          style: Md3Typography.emphasized(
+                            theme.textTheme.labelSmall?.copyWith(
+                              color: cs.onPrimaryContainer,
                             ),
-                          ),
+                          )?.tabular,
                         ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: Md3Spacing.s8,
-                          vertical: Md3Spacing.s2,
+                        padding: const EdgeInsetsDirectional.symmetric(
+                          horizontal: MD3Spacing.space100,
+                          vertical: MD3Spacing.space25,
                         ),
                         decoration: BoxDecoration(
                           color: cs.surfaceContainerHigh,
                           borderRadius: BorderRadius.circular(
-                            Md3Shapes.extraSmall,
+                            MD3Radius.extraSmall,
                           ),
                         ),
                         child: Text(
@@ -719,30 +723,22 @@ class _CandidateRow extends StatelessWidget {
                         ),
                       ),
                       if (isExisting)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: Md3Spacing.s8,
-                            vertical: Md3Spacing.s2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: cs.secondaryContainer,
-                            borderRadius: BorderRadius.circular(
-                              Md3Shapes.extraSmall,
-                            ),
-                          ),
-                          child: Text(
-                            '已收藏',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: cs.onSecondaryContainer,
-                            ),
-                          ),
+                        const StatusBadge(
+                          label: '已收藏',
+                          tone: AuraStatusTone.ok,
+                        ),
+                      if (statusBadge != null)
+                        StatusBadge(
+                          label: statusBadge.$1,
+                          tone: statusBadge.$2,
+                          livePulse: statusBadge.$3,
                         ),
                     ],
                   ),
                   if (item.summary != null &&
                       item.summary!.title.isNotEmpty &&
                       item.summary!.title != 'JM${item.id}') ...[
-                    const SizedBox(height: Md3Spacing.s4),
+                    const SizedBox(height: MD3Spacing.space50),
                     Text(
                       item.summary!.title,
                       maxLines: 1,
@@ -750,14 +746,14 @@ class _CandidateRow extends StatelessWidget {
                       style: Md3Typography.emphasized(theme.textTheme.bodyMedium),
                     ),
                   ],
-                  if (statusText != null) ...[
-                    const SizedBox(height: Md3Spacing.s2),
+                  if (errorDetail != null && errorDetail.isNotEmpty) ...[
+                    const SizedBox(height: MD3Spacing.space25),
                     Text(
-                      statusText,
+                      errorDetail,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: statusColor,
+                        color: cs.error,
                       ),
                     ),
                   ],

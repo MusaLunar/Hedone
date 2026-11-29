@@ -20,6 +20,24 @@ class JmHostSpeedResult {
   final String? imgHost;
 }
 
+class JmImgSpeedResult {
+  const JmImgSpeedResult({
+    required this.imgHost,
+    required this.label,
+    required this.latencyMs,
+    this.shunt,
+    this.isCurrent = false,
+  });
+
+  final int? shunt;
+  final String imgHost;
+  final String label;
+  final int? latencyMs;
+  final bool isCurrent;
+
+  bool get isReachable => latencyMs != null;
+}
+
 class JmApiException implements Exception {
   const JmApiException(this.message, {this.statusCode});
   final String message;
@@ -179,6 +197,225 @@ class JmApiService {
         latencyMs: null,
       );
     }
+  }
+
+  static JmHostSpeedResult? pickFastestApiHost(
+    Iterable<JmHostSpeedResult> results,
+  ) {
+    JmHostSpeedResult? best;
+    for (final item in results) {
+      if (item.latencyMs == null) continue;
+      if (best == null || item.latencyMs! < best.latencyMs!) {
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  Future<List<JmHostSpeedResult>> probeAllApiHosts({
+    void Function(JmHostSpeedResult result)? onProgress,
+  }) async {
+    await refreshHostList(silent: true);
+    final hosts = availableHosts;
+    final results = List<JmHostSpeedResult?>.filled(hosts.length, null);
+    await Future.wait([
+      for (var i = 0; i < hosts.length; i++)
+        () async {
+          final host = hosts[i];
+          final res = await pingHost(host);
+          results[i] = res;
+          onProgress?.call(res);
+        }(),
+    ]);
+    return results.whereType<JmHostSpeedResult>().toList();
+  }
+
+  static String normalizeImgHost(String raw) {
+    var clean = raw.trim().replaceAll(RegExp(r'/+$'), '');
+    if (clean.isEmpty) return '';
+    if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
+      clean = 'https://$clean';
+    }
+    return clean;
+  }
+
+  static JmImgSpeedResult? pickFastestImgHost(
+    Iterable<JmImgSpeedResult> results,
+  ) {
+    JmImgSpeedResult? best;
+    for (final item in results) {
+      if (item.latencyMs == null) continue;
+      if (best == null || item.latencyMs! < best.latencyMs!) {
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  Future<List<({int? shunt, String imgHost, String label})>>
+  discoverImgHostCandidates() async {
+    final byHost = <String, ({int? shunt, String imgHost, String label})>{};
+
+    void addCandidate(String rawHost, {int? shunt, String? label}) {
+      final normalized = normalizeImgHost(rawHost);
+      if (normalized.isEmpty) return;
+      final existing = byHost[normalized];
+      if (existing == null) {
+        byHost[normalized] = (
+          shunt: shunt,
+          imgHost: normalized,
+          label: label ??
+              (shunt != null ? '官方分流图源 $shunt' : '内置备用 CDN'),
+        );
+      } else if (existing.shunt == null && shunt != null) {
+        byHost[normalized] = (
+          shunt: shunt,
+          imgHost: normalized,
+          label: label ?? '官方分流图源 $shunt',
+        );
+      }
+    }
+
+    final currentNormalized = normalizeImgHost(_store.jmImgHost);
+    if (currentNormalized.isNotEmpty) {
+      addCandidate(
+        currentNormalized,
+        shunt: _store.jmImgShunt,
+        label: '当前图源 ${_store.jmImgShunt}',
+      );
+    }
+
+    // Query setting for shunts 1..4 concurrently to gather live CDN hosts.
+    await Future.wait([
+      for (final shunt in const [1, 2, 3, 4])
+        () async {
+          try {
+            final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+            final resp = await _http.dio.get<dynamic>(
+              'https://${_store.jmApiHost}/setting',
+              queryParameters: {
+                'app_img_shunt': shunt.toString(),
+                'lang': 'TW',
+                't': ts.toString(),
+              },
+              options: Options(
+                headers: JmCrypto.buildHeaders(
+                  ts,
+                  jwtToken: _store.jmJwtToken,
+                  avsCookie: _store.jmAvsCookie,
+                ),
+                sendTimeout: const Duration(seconds: 4),
+                receiveTimeout: const Duration(seconds: 4),
+              ),
+            );
+            final decoded = _unwrapResponse(resp.data, ts);
+            if (decoded is Map) {
+              final imgHost = decoded['img_host']?.toString() ?? '';
+              if (imgHost.trim().isNotEmpty) {
+                addCandidate(
+                  imgHost,
+                  shunt: shunt,
+                  label: '官方分流图源 $shunt',
+                );
+              }
+            }
+          } catch (_) {
+            // Keep probing remaining shunts & built-in CDN list.
+          }
+        }(),
+    ]);
+
+    for (final fallback in defaultCdnHosts) {
+      addCandidate(fallback, label: '内置 CDN 节点');
+    }
+
+    return byHost.values.toList();
+  }
+
+  Future<JmImgSpeedResult> pingImgHost(
+    String rawImgHost, {
+    int? shunt,
+    String? label,
+  }) async {
+    final normalized = normalizeImgHost(rawImgHost);
+    final isCurrent = normalized == normalizeImgHost(_store.jmImgHost);
+    final effectiveLabel = label ??
+        (shunt != null ? '官方分流图源 $shunt' : 'CDN 节点');
+    if (normalized.isEmpty) {
+      return JmImgSpeedResult(
+        shunt: shunt,
+        imgHost: rawImgHost,
+        label: effectiveLabel,
+        latencyMs: null,
+        isCurrent: isCurrent,
+      );
+    }
+
+    final probeUrl = '$normalized/media/albums/422866_3x4.jpg';
+    final sw = Stopwatch()..start();
+    try {
+      var resp = await _http.dio.head<dynamic>(
+        probeUrl,
+        options: Options(
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 5),
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      );
+      if (resp.statusCode == 405) {
+        resp = await _http.dio.get<dynamic>(
+          probeUrl,
+          options: Options(
+            responseType: ResponseType.bytes,
+            headers: const {'Range': 'bytes=0-64'},
+            sendTimeout: const Duration(seconds: 5),
+            receiveTimeout: const Duration(seconds: 5),
+            validateStatus: (s) => s != null && s < 500,
+          ),
+        );
+      }
+      sw.stop();
+      final code = resp.statusCode ?? 0;
+      if (code >= 200 && code < 400) {
+        return JmImgSpeedResult(
+          shunt: shunt,
+          imgHost: normalized,
+          label: effectiveLabel,
+          latencyMs: sw.elapsedMilliseconds,
+          isCurrent: isCurrent,
+        );
+      }
+    } catch (_) {
+      // Probe failed or timed out.
+    }
+    return JmImgSpeedResult(
+      shunt: shunt,
+      imgHost: normalized,
+      label: effectiveLabel,
+      latencyMs: null,
+      isCurrent: isCurrent,
+    );
+  }
+
+  Future<List<JmImgSpeedResult>> probeAllImgHosts({
+    void Function(JmImgSpeedResult result)? onProgress,
+  }) async {
+    final candidates = await discoverImgHostCandidates();
+    final results = List<JmImgSpeedResult?>.filled(candidates.length, null);
+    await Future.wait([
+      for (var i = 0; i < candidates.length; i++)
+        () async {
+          final item = candidates[i];
+          final res = await pingImgHost(
+            item.imgHost,
+            shunt: item.shunt,
+            label: item.label,
+          );
+          results[i] = res;
+          onProgress?.call(res);
+        }(),
+    ]);
+    return results.whereType<JmImgSpeedResult>().toList();
   }
 
   Future<Map<String, dynamic>> syncSetting({bool silent = false}) async {

@@ -86,16 +86,21 @@ class HedoneTheme {
 
     final textTheme = Md3Typography.applyCjkLanguageHeight(baseTheme.textTheme);
 
+    final canvasColor = MD3SurfaceLevel.level0.resolve(
+      scheme,
+      amoledBlack: amoledBlack,
+    );
+
     return baseTheme.copyWith(
       textTheme: textTheme,
-      scaffoldBackgroundColor: scheme.surface,
+      scaffoldBackgroundColor: canvasColor,
       // `surfaceTint` is deprecated in M3 (`elevation.md`); separation uses surfaceContainer roles.
       appBarTheme: AppBarTheme(
         centerTitle: false,
         elevation: 0,
-        scrolledUnderElevation: 3,
+        scrolledUnderElevation: MD3Elevation.level2,
         surfaceTintColor: Colors.transparent,
-        backgroundColor: scheme.surface,
+        backgroundColor: canvasColor,
         foregroundColor: scheme.onSurface,
         titleTextStyle: textTheme.titleLarge?.copyWith(
           color: scheme.onSurface,
@@ -103,11 +108,19 @@ class HedoneTheme {
         ),
       ),
       cardTheme: CardThemeData(
-        elevation: 0,
+        elevation: MD3Elevation.level0,
         surfaceTintColor: Colors.transparent,
-        color: scheme.surfaceContainerLow,
+        color: MD3SurfaceLevel.level1.resolve(scheme, amoledBlack: amoledBlack),
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(Md3Shapes.large),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        elevation: MD3Elevation.level3,
+        surfaceTintColor: Colors.transparent,
+        color: MD3SurfaceLevel.level3.resolve(scheme, amoledBlack: amoledBlack),
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(Md3Shapes.medium),
         ),
@@ -206,13 +219,22 @@ class HedoneTheme {
           borderRadius: BorderRadius.circular(Md3Shapes.medium),
           borderSide: BorderSide.none,
         ),
-        contentPadding: const EdgeInsets.symmetric(
+        contentPadding: const EdgeInsetsDirectional.symmetric(
           horizontal: Md3Spacing.s16,
           vertical: Md3Spacing.s12,
         ),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
+        insetPadding: const EdgeInsetsDirectional.fromSTEB(
+          MD3Spacing.space200,
+          0,
+          MD3Spacing.space200,
+          MD3Spacing.space250,
+        ).resolve(TextDirection.ltr),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MD3Radius.medium),
+        ),
         backgroundColor: scheme.inverseSurface,
         contentTextStyle: textTheme.bodyMedium?.copyWith(
           color: scheme.onInverseSurface,

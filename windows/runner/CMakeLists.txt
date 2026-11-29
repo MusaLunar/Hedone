@@ -33,7 +33,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
-target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "delayimp.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "delayimp.lib" "comdlg32.lib" "runtimeobject.lib")
 target_link_options(${BINARY_NAME} PRIVATE
   "/DELAYLOAD:flutter_windows.dll"
   "/DELAYLOAD:url_launcher_windows_plugin.dll"

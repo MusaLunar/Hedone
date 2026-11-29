@@ -96,6 +96,17 @@ class EhRepository {
     return EhParser.parseFavoritesPage(html, isExHentai: useEx);
   }
 
+  Future<EhAddFavInfo> fetchCloudFavoriteOptions({
+    required String gid,
+    required String token,
+  }) async {
+    final useEx = isExHentai;
+    final url =
+        '${EhUrl.host(useEx)}/gallerypopups.php?gid=$gid&t=$token&act=addfav';
+    final html = await _api.getHtml(url, useExHentai: useEx);
+    return EhParser.parseAddFavPopup(html);
+  }
+
   Future<void> toggleCloudFavorite({
     required String gid,
     required String token,

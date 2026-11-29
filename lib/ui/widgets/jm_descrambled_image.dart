@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/network/app_http_client.dart';
 import '../../core/utils/jm_image_descrambler.dart';
+import '../../data/bika/bika_api_service.dart';
 import '../../domain/models/comic_item.dart';
 
 /// Lightweight async semaphore bounding concurrent image downloads so grid
@@ -86,6 +87,201 @@ class _ImageMemoryCache {
 
 void clearHedoneImageMemoryCache() => _ImageMemoryCache.clear();
 
+String jmImageCacheKey(String chapterId, int scrambleId, String imageUrl) =>
+    'jm:$chapterId:$scrambleId:$imageUrl';
+
+Uint8List? getCachedHedoneImageBytes(String cacheKey) =>
+    _ImageMemoryCache.get(cacheKey);
+
+final Map<String, Future<Uint8List?>> _inFlightPrefetches = {};
+
+Future<Uint8List?> prefetchHedoneImage({
+  required String url,
+  required AppHttpClient httpClient,
+  Map<String, String>? headers,
+  CancelToken? cancelToken,
+}) {
+  if (url.isEmpty || cancelToken?.isCancelled == true) {
+    return Future.value(null);
+  }
+  final cached = _ImageMemoryCache.get(url);
+  if (cached != null) return Future.value(cached);
+  final existing = _inFlightPrefetches[url];
+  if (existing != null) return existing;
+
+  final task = () async {
+    try {
+      final isBika = BikaApiService.isBikaImageUrl(url);
+      final candidateUrls = <String>[
+        url,
+        if (isBika) ...BikaApiService.buildFallbackImageUrls(url).take(4),
+      ];
+      final effectiveHeaders =
+          headers ?? (isBika ? BikaApiService.buildImageHeaders() : null);
+
+      for (var i = 0; i < candidateUrls.length; i++) {
+        if (cancelToken?.isCancelled == true) return null;
+        try {
+          final resp = await _ImageDownloadPool.run(
+            () => httpClient.getWithRetry<List<int>>(
+              candidateUrls[i],
+              cancelToken: cancelToken,
+              maxRetries: i == 0 ? 1 : 0,
+              options: Options(
+                responseType: ResponseType.bytes,
+                headers: effectiveHeaders,
+              ),
+            ),
+            cancelToken: cancelToken,
+          );
+          final code = resp.statusCode ?? 0;
+          if (code < 200 || code >= 300) continue;
+          final bytes = Uint8List.fromList(resp.data ?? const []);
+          if (bytes.isEmpty || !_hasSupportedImageHeader(bytes)) continue;
+          _ImageMemoryCache.put(url, bytes);
+          return bytes;
+        } catch (_) {
+          if (cancelToken?.isCancelled == true) return null;
+        }
+      }
+      return null;
+    } finally {
+      _inFlightPrefetches.remove(url);
+    }
+  }();
+
+  _inFlightPrefetches[url] = task;
+  return task;
+}
+
+Future<Uint8List?> prefetchJmDescrambledImage({
+  required String chapterId,
+  required String imageUrl,
+  required AppHttpClient httpClient,
+  int scrambleId = JmImageDescrambler.defaultScrambleId,
+  CancelToken? cancelToken,
+}) {
+  if (imageUrl.isEmpty || cancelToken?.isCancelled == true) {
+    return Future.value(null);
+  }
+  final key = jmImageCacheKey(chapterId, scrambleId, imageUrl);
+  final cached = _ImageMemoryCache.get(key);
+  if (cached != null) return Future.value(cached);
+  final existing = _inFlightPrefetches[key];
+  if (existing != null) return existing;
+
+  final task = () async {
+    try {
+      final sliceCount = JmImageDescrambler.calculateSliceCount(
+        chapterId,
+        imageUrl,
+        scrambleId: scrambleId,
+      );
+
+      File? diskFile;
+      try {
+        diskFile = await JmImageDescrambler.getCacheFile(chapterId, imageUrl);
+        if (await diskFile.exists()) {
+          final diskBytes = await diskFile.readAsBytes();
+          if (diskBytes.isNotEmpty) {
+            _ImageMemoryCache.put(key, diskBytes);
+            return diskBytes;
+          }
+        }
+      } catch (_) {
+        diskFile = null;
+      }
+
+      if (cancelToken?.isCancelled == true) return null;
+      final resp = await _ImageDownloadPool.run(
+        () => httpClient.getWithRetry<List<int>>(
+          imageUrl,
+          cancelToken: cancelToken,
+          options: Options(responseType: ResponseType.bytes),
+        ),
+        cancelToken: cancelToken,
+      );
+      var bytes = Uint8List.fromList(resp.data ?? const []);
+      if (bytes.isEmpty) return null;
+
+      if (sliceCount > 1) {
+        try {
+          bytes = await JmImageDescrambler.descrambleWithUiCanvas(
+            bytes,
+            sliceCount,
+          );
+        } catch (_) {
+          bytes = await JmImageDescrambler.descrambleInIsolate(
+            bytes,
+            sliceCount,
+          );
+        }
+      }
+
+      if (diskFile != null) {
+        try {
+          await diskFile.writeAsBytes(bytes, flush: true);
+        } catch (_) {}
+      }
+
+      _ImageMemoryCache.put(key, bytes);
+      return bytes;
+    } catch (_) {
+      return null;
+    } finally {
+      _inFlightPrefetches.remove(key);
+    }
+  }();
+
+  _inFlightPrefetches[key] = task;
+  return task;
+}
+
+bool _hasSupportedImageHeader(Uint8List bytes) {
+  if (bytes.length < 4) return false;
+  // JPEG (FF D8 FF)
+  if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) return true;
+  // PNG (89 50 4E 47)
+  if (bytes.length >= 8 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47) {
+    return true;
+  }
+  // GIF (GIF8)
+  if (bytes.length >= 6 &&
+      bytes[0] == 0x47 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x38) {
+    return true;
+  }
+  // WebP (RIFF....WEBP)
+  if (bytes.length >= 12 &&
+      bytes[0] == 0x52 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x46 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return true;
+  }
+  // BMP (BM)
+  if (bytes[0] == 0x42 && bytes[1] == 0x4D) return true;
+  // AVIF / HEIF (....ftyp)
+  if (bytes.length >= 12 &&
+      bytes[4] == 0x66 &&
+      bytes[5] == 0x74 &&
+      bytes[6] == 0x79 &&
+      bytes[7] == 0x70) {
+    return true;
+  }
+  return false;
+}
+
 /// Proxy- and header-aware network/file image widget used for covers and E-Hentai pages.
 class HedoneImage extends StatefulWidget {
   const HedoneImage({
@@ -99,6 +295,7 @@ class HedoneImage extends StatefulWidget {
     this.height,
     this.placeholder,
     this.errorBuilder,
+    this.onLoadFailed,
   });
 
   final String url;
@@ -110,6 +307,7 @@ class HedoneImage extends StatefulWidget {
   final double? height;
   final Widget? placeholder;
   final Widget Function(BuildContext, Object, VoidCallback retry)? errorBuilder;
+  final VoidCallback? onLoadFailed;
 
   @override
   State<HedoneImage> createState() => _HedoneImageState();
@@ -193,36 +391,62 @@ class _HedoneImageState extends State<HedoneImage> {
       });
     }
 
-    try {
-      final resp = await _ImageDownloadPool.run(
-        () => widget.httpClient.getWithRetry<List<int>>(
-          widget.url,
-          cancelToken: _cancelToken,
-          options: Options(
-            responseType: ResponseType.bytes,
-            headers: widget.headers,
-          ),
-        ),
-        cancelToken: _cancelToken,
-      );
-      final bytes = Uint8List.fromList(resp.data ?? const []);
-      if (bytes.isEmpty) {
-        throw const FormatException('图片数据为空');
-      }
-      _ImageMemoryCache.put(widget.url, bytes);
-      if (!mounted) return;
-      setState(() {
-        _bytes = bytes;
-        _loading = false;
-        _error = null;
-      });
-    } catch (e) {
+    final isBika = BikaApiService.isBikaImageUrl(widget.url);
+    final candidateUrls = <String>[
+      widget.url,
+      if (isBika) ...BikaApiService.buildFallbackImageUrls(widget.url).take(4),
+    ];
+    final effectiveHeaders =
+        widget.headers ?? (isBika ? BikaApiService.buildImageHeaders() : null);
+
+    Object? lastError;
+    for (var i = 0; i < candidateUrls.length; i++) {
+      final candidateUrl = candidateUrls[i];
       if (_cancelToken?.isCancelled == true || !mounted) return;
-      setState(() {
-        _loading = false;
-        _error = e;
-      });
+      try {
+        final resp = await _ImageDownloadPool.run(
+          () => widget.httpClient.getWithRetry<List<int>>(
+            candidateUrl,
+            cancelToken: _cancelToken,
+            maxRetries: i == 0 ? 1 : 0,
+            options: Options(
+              responseType: ResponseType.bytes,
+              headers: effectiveHeaders,
+            ),
+          ),
+          cancelToken: _cancelToken,
+        );
+        final code = resp.statusCode ?? 0;
+        if (code < 200 || code >= 300) {
+          throw HttpException('HTTP $code');
+        }
+        final bytes = Uint8List.fromList(resp.data ?? const []);
+        if (bytes.isEmpty) {
+          throw const FormatException('图片数据为空');
+        }
+        if (!_hasSupportedImageHeader(bytes)) {
+          throw const FormatException('返回数据非有效图片');
+        }
+        _ImageMemoryCache.put(widget.url, bytes);
+        if (!mounted) return;
+        setState(() {
+          _bytes = bytes;
+          _loading = false;
+          _error = null;
+        });
+        return;
+      } catch (e) {
+        if (_cancelToken?.isCancelled == true || !mounted) return;
+        lastError = e;
+      }
     }
+
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _error = lastError ?? '图片加载失败';
+    });
+    widget.onLoadFailed?.call();
   }
 
   @override
@@ -313,7 +537,7 @@ class _JmDescrambledImageState extends State<JmDescrambledImage> {
   CancelToken? _cancelToken;
 
   String get _cacheKey =>
-      'jm:${widget.chapterId}:${widget.scrambleId}:${widget.imageUrl}';
+      jmImageCacheKey(widget.chapterId, widget.scrambleId, widget.imageUrl);
 
   @override
   void initState() {
@@ -513,6 +737,7 @@ class EhPreviewThumbWidget extends StatefulWidget {
 class _EhPreviewThumbWidgetState extends State<EhPreviewThumbWidget> {
   ui.Image? _spriteImage;
   bool _failed = false;
+  CancelToken? _cancelToken;
 
   @override
   void initState() {
@@ -526,6 +751,7 @@ class _EhPreviewThumbWidgetState extends State<EhPreviewThumbWidget> {
   void didUpdateWidget(covariant EhPreviewThumbWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.preview.thumbUrl != widget.preview.thumbUrl) {
+      _cancelToken?.cancel();
       _spriteImage?.dispose();
       _spriteImage = null;
       _failed = false;
@@ -537,11 +763,16 @@ class _EhPreviewThumbWidgetState extends State<EhPreviewThumbWidget> {
 
   @override
   void dispose() {
+    _cancelToken?.cancel();
     _spriteImage?.dispose();
     super.dispose();
   }
 
   Future<void> _loadSprite() async {
+    _cancelToken?.cancel();
+    final token = CancelToken();
+    _cancelToken = token;
+
     final url = widget.preview.thumbUrl;
     if (url.isEmpty) {
       if (mounted) setState(() => _failed = true);
@@ -553,18 +784,26 @@ class _EhPreviewThumbWidgetState extends State<EhPreviewThumbWidget> {
         final resp = await _ImageDownloadPool.run(
           () => widget.httpClient.getWithRetry<List<int>>(
             url,
+            cancelToken: token,
             options: Options(responseType: ResponseType.bytes),
           ),
+          cancelToken: token,
         );
+        final code = resp.statusCode ?? 0;
+        if (code < 200 || code >= 300) {
+          throw HttpException('HTTP $code');
+        }
         bytes = Uint8List.fromList(resp.data ?? const []);
-        if (bytes.isNotEmpty) {
+        if (bytes.isNotEmpty && _hasSupportedImageHeader(bytes)) {
           _ImageMemoryCache.put(url, bytes);
         }
       }
-      if (bytes.isEmpty) throw const FormatException('Empty sprite');
+      if (bytes.isEmpty || !_hasSupportedImageHeader(bytes)) {
+        throw const FormatException('Empty or invalid sprite');
+      }
       final codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
-      if (!mounted) {
+      if (!mounted || token.isCancelled) {
         frame.image.dispose();
         return;
       }
@@ -572,7 +811,9 @@ class _EhPreviewThumbWidgetState extends State<EhPreviewThumbWidget> {
         _spriteImage = frame.image;
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (!token.isCancelled && mounted) {
+        setState(() => _failed = true);
+      }
     }
   }
 

@@ -50,5 +50,8 @@ app.*.map.json
 # Reference repositories
 /_references/
 
+# Local Android backup
+/android_backup/
+
 # Packaged installers
 /dist/

@@ -5,6 +5,7 @@ import '../../../core/theme/md3_tokens.dart';
 import '../../../domain/models/comic_item.dart';
 import '../../../domain/models/comic_source.dart';
 import '../../../domain/models/download_task.dart';
+import '../../prism/aura_components.dart';
 import '../../prism/prism_navigation_dock.dart';
 import '../../widgets/async_state_view.dart';
 import '../../widgets/jm_descrambled_image.dart';
@@ -17,11 +18,15 @@ class DownloadsScreen extends StatefulWidget {
     super.key,
     required this.deps,
     required this.onSearchTag,
+    this.onSearchScope,
+    this.onOpenSettings,
     this.onExplore,
   });
 
   final AppDependencies deps;
   final void Function(ComicSource source, String tagQuery) onSearchTag;
+  final void Function(SourceScope scope, String query)? onSearchScope;
+  final VoidCallback? onOpenSettings;
   final VoidCallback? onExplore;
 
   @override
@@ -60,6 +65,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             index: 0,
           ),
           offlineTask: task,
+          onSearchTag: widget.onSearchTag,
+          onSearchScope: widget.onSearchScope,
+          onOpenSettings: widget.onOpenSettings,
         ),
       ),
     );
@@ -72,32 +80,41 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     final pageMargin = Md3Breakpoints.pageMargin(MediaQuery.sizeOf(context).width);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          '离线下载',
-          style: Md3Typography.emphasized(theme.textTheme.titleLarge),
-        ),
-      ),
-      body: tasks.isEmpty
-          ? AsyncStatePlaceholder(
-              isLoading: false,
-              error: null,
-              isEmpty: true,
-              emptyTitle: '暂无下载任务',
-              emptySubtitle: '在漫画详情页点击下载，JMComic 图片将自动拼接还原后缓存到本地',
-              actionLabel: widget.onExplore != null ? '前往探索' : null,
-              onAction: widget.onExplore,
-              onRetry: _noop,
-            )
-          : ListView(
-              padding: EdgeInsets.fromLTRB(
-                pageMargin,
-                Md3Spacing.s12,
-                pageMargin,
-                Md3Spacing.s24 + PrismBottomInsetScope.of(context),
+      body: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverAppBar(
+            floating: true,
+            snap: true,
+            pinned: false,
+            title: Text(
+              '离线下载',
+              style: Md3Typography.emphasized(theme.textTheme.titleLarge),
+            ),
+          ),
+          if (tasks.isEmpty)
+            SliverFillRemaining(
+              child: AsyncStatePlaceholder(
+                isLoading: false,
+                error: null,
+                isEmpty: true,
+                emptyTitle: '暂无下载任务',
+                emptySubtitle: '在漫画详情页点击下载，JMComic 图片将自动拼接还原后缓存到本地',
+                actionLabel: widget.onExplore != null ? '前往探索' : null,
+                onAction: widget.onExplore,
+                onRetry: _noop,
               ),
-              children: [
-                Center(
+            )
+          else
+            SliverPadding(
+              padding: EdgeInsetsDirectional.fromSTEB(
+                pageMargin,
+                MD3Spacing.space150,
+                pageMargin,
+                MD3Spacing.space300 + PrismBottomInsetScope.of(context),
+              ),
+              sliver: SliverToBoxAdapter(
+                child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 840),
                     child: Md3SegmentedListGroup(
@@ -114,6 +131,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                         deps: widget.deps,
                                         summary: task.summary,
                                         onSearchTag: widget.onSearchTag,
+                                        onSearchScope: widget.onSearchScope,
+                                        onOpenSettings: widget.onOpenSettings,
                                       ),
                                     ),
                                   );
@@ -124,8 +143,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     ),
                   ),
                 ),
-              ],
+              ),
             ),
+        ],
+      ),
     );
   }
 }
@@ -148,19 +169,26 @@ class _DownloadTaskItem extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
+    final statusTone = switch (task.status) {
+      DownloadStatus.completed => AuraStatusTone.ok,
+      DownloadStatus.downloading || DownloadStatus.queued => AuraStatusTone.info,
+      DownloadStatus.paused => AuraStatusTone.warning,
+      DownloadStatus.failed => AuraStatusTone.error,
+    };
+
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          Md3Spacing.s16,
-          Md3Spacing.s12,
-          Md3Spacing.s8,
-          Md3Spacing.s12,
+        padding: const EdgeInsetsDirectional.fromSTEB(
+          MD3Spacing.space200,
+          MD3Spacing.space150,
+          MD3Spacing.space100,
+          MD3Spacing.space150,
         ),
         child: Row(
           children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(Md3Shapes.small),
+              borderRadius: BorderRadius.circular(MD3Radius.small),
               child: SizedBox(
                 width: 60,
                 height: 84,
@@ -171,7 +199,7 @@ class _DownloadTaskItem extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: Md3Spacing.s12),
+            const SizedBox(width: MD3Spacing.space150),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -179,14 +207,14 @@ class _DownloadTaskItem extends StatelessWidget {
                   Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: Md3Spacing.s8,
-                          vertical: Md3Spacing.s2,
+                        padding: const EdgeInsetsDirectional.symmetric(
+                          horizontal: MD3Spacing.space100,
+                          vertical: MD3Spacing.space25,
                         ),
                         decoration: BoxDecoration(
                           color: cs.primaryContainer,
                           borderRadius: BorderRadius.circular(
-                            Md3Shapes.extraSmall,
+                            MD3Radius.extraSmall,
                           ),
                         ),
                         child: Text(
@@ -198,7 +226,7 @@ class _DownloadTaskItem extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: Md3Spacing.s8),
+                      const SizedBox(width: MD3Spacing.space100),
                       Expanded(
                         child: Text(
                           task.summary.title,
@@ -211,16 +239,26 @@ class _DownloadTaskItem extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: Md3Spacing.s4),
-                  Text(
-                    '${task.chapterTitle} · ${task.status.label} (${task.downloadedCount}/${task.totalCount})',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Md3Typography.tabularFigures(
-                      theme.textTheme.bodySmall?.copyWith(
-                        color: cs.onSurfaceVariant,
+                  const SizedBox(height: MD3Spacing.space50),
+                  Row(
+                    children: [
+                      StatusBadge(
+                        label: task.status.label,
+                        tone: statusTone,
+                        livePulse: task.status == DownloadStatus.downloading,
                       ),
-                    ),
+                      const SizedBox(width: MD3Spacing.space100),
+                      Expanded(
+                        child: Text(
+                          '${task.chapterTitle} (${task.downloadedCount}/${task.totalCount})',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: cs.onSurfaceVariant)
+                              .tabular,
+                        ),
+                      ),
+                    ],
                   ),
                   if (task.errorMessage != null) ...[
                     const SizedBox(height: Md3Spacing.s2),

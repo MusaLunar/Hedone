@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/app_dependencies.dart';
 import '../../../core/utils/eh_tag_translator.dart';
+import '../../../data/bika/bika_repository.dart';
 import '../../../data/ehentai/eh_url.dart';
 import '../../../domain/models/comic_item.dart';
 import '../../../domain/models/comic_source.dart';
@@ -41,7 +42,9 @@ class SearchViewModel extends ChangeNotifier {
   SourceScope _scope = SourceScope.all;
   String _query = '';
   String _activeCategorySlug = '';
+  String _activeBikaCategory = '';
   String _jmSort = 'mv';
+  String _bikaSort = 'dd';
 
   // E-Hentai advanced filters
   int _ehCategoryMask = EhUrl.allCategoryMask;
@@ -55,6 +58,7 @@ class SearchViewModel extends ChangeNotifier {
   // Discovery data
   JmCategoriesData? _jmCategories;
   List<String> _jmHotTags = [];
+  List<BikaCategoryItem> _bikaCategories = [];
   bool _loadingMeta = false;
 
   // Search results
@@ -65,14 +69,19 @@ class SearchViewModel extends ChangeNotifier {
   List<ComicSummary> _results = [];
   int _jmPage = 1;
   bool _jmHasMore = false;
+  int _bikaPage = 1;
+  bool _bikaHasMore = false;
   String? _ehNextCursor;
   bool _ehHasMore = false;
   List<TagSuggestion> _suggestions = [];
+  int _searchSeq = 0;
 
   SourceScope get scope => _scope;
   String get query => _query;
   String get activeCategorySlug => _activeCategorySlug;
+  String get activeBikaCategory => _activeBikaCategory;
   String get jmSort => _jmSort;
+  String get bikaSort => _bikaSort;
   int get ehCategoryMask => _ehCategoryMask;
   bool get ehAdvanced => _ehAdvanced;
   int? get ehMinRating => _ehMinRating;
@@ -83,6 +92,7 @@ class SearchViewModel extends ChangeNotifier {
 
   JmCategoriesData? get jmCategories => _jmCategories;
   List<String> get jmHotTags => _jmHotTags;
+  List<BikaCategoryItem> get bikaCategories => _bikaCategories;
   bool get loadingMeta => _loadingMeta;
 
   bool get isSearching => _isSearching;
@@ -90,7 +100,7 @@ class SearchViewModel extends ChangeNotifier {
   bool get hasExecutedSearch => _hasExecutedSearch;
   String? get error => _error;
   List<ComicSummary> get results => _results;
-  bool get hasMore => _jmHasMore || _ehHasMore;
+  bool get hasMore => _jmHasMore || _bikaHasMore || _ehHasMore;
   List<TagSuggestion> get suggestions => _suggestions;
 
   bool _disposed = false;
@@ -106,23 +116,36 @@ class SearchViewModel extends ChangeNotifier {
   }
 
   Future<void> loadMeta() async {
-    if (_loadingMeta || _jmCategories != null) return;
+    final needJm = _jmCategories == null;
+    final needBika = deps.store.isBikaLoggedIn && _bikaCategories.isEmpty;
+    if (_loadingMeta || (!needJm && !needBika)) return;
     _loadingMeta = true;
     _safeNotify();
 
     try {
-      final catsFuture = deps.jmRepo.fetchCategories().then<JmCategoriesData?>(
-        (v) => v,
-        onError: (_) => null,
-      );
-      final tagsFuture = deps.jmRepo.fetchHotTags().then<List<String>>(
-        (v) => v,
-        onError: (_) => const <String>[],
-      );
+      final catsFuture = needJm
+          ? deps.jmRepo.fetchCategories().then<JmCategoriesData?>(
+              (v) => v,
+              onError: (_) => null,
+            )
+          : Future<JmCategoriesData?>.value(_jmCategories);
+      final tagsFuture = needJm
+          ? deps.jmRepo.fetchHotTags().then<List<String>>(
+              (v) => v,
+              onError: (_) => const <String>[],
+            )
+          : Future<List<String>>.value(_jmHotTags);
+      final bikaFuture = needBika
+          ? deps.bikaRepo.fetchCategories().then<List<BikaCategoryItem>>(
+              (v) => v,
+              onError: (_) => const <BikaCategoryItem>[],
+            )
+          : Future<List<BikaCategoryItem>>.value(_bikaCategories);
       _jmCategories = await catsFuture;
       _jmHotTags = await tagsFuture;
+      _bikaCategories = await bikaFuture;
     } catch (_) {
-      // Non-fatal if JM discovery fails while offline.
+      // Non-fatal if discovery fails while offline.
     } finally {
       _loadingMeta = false;
       _safeNotify();
@@ -136,6 +159,8 @@ class SearchViewModel extends ChangeNotifier {
     if (_hasExecutedSearch) {
       if (_activeCategorySlug.isNotEmpty && next == SourceScope.jmcomic) {
         searchByJmCategory(_activeCategorySlug);
+      } else if (_activeBikaCategory.isNotEmpty && next == SourceScope.bika) {
+        searchByBikaCategory(_activeBikaCategory);
       } else if (_query.isNotEmpty) {
         executeSearch(_query);
       }
@@ -149,6 +174,19 @@ class SearchViewModel extends ChangeNotifier {
     if (_hasExecutedSearch) {
       if (_activeCategorySlug.isNotEmpty) {
         searchByJmCategory(_activeCategorySlug);
+      } else if (_query.isNotEmpty) {
+        executeSearch(_query);
+      }
+    }
+  }
+
+  void setBikaSort(String sortCode) {
+    if (_bikaSort == sortCode) return;
+    _bikaSort = sortCode;
+    notifyListeners();
+    if (_hasExecutedSearch) {
+      if (_activeBikaCategory.isNotEmpty) {
+        searchByBikaCategory(_activeBikaCategory);
       } else if (_query.isNotEmpty) {
         executeSearch(_query);
       }
@@ -220,17 +258,49 @@ class SearchViewModel extends ChangeNotifier {
   void clearResults() {
     _hasExecutedSearch = false;
     _activeCategorySlug = '';
+    _activeBikaCategory = '';
     _results = [];
     _error = null;
     _suggestions = [];
     notifyListeners();
   }
 
+  Future<void> searchFromTag({
+    required ComicSource source,
+    required String query,
+  }) async {
+    _scope = switch (source) {
+      ComicSource.jmcomic => SourceScope.jmcomic,
+      ComicSource.bika => SourceScope.bika,
+      ComicSource.ehentai => SourceScope.ehentai,
+    };
+    if (source == ComicSource.ehentai) {
+      _ehCategoryMask = EhUrl.allCategoryMask;
+      _ehAdvanced = false;
+    }
+    await executeSearch(query);
+  }
+
+  Future<void> searchWithScope({
+    required SourceScope scope,
+    required String query,
+  }) async {
+    _scope = scope;
+    if (scope == SourceScope.all || scope == SourceScope.ehentai) {
+      _ehCategoryMask = EhUrl.allCategoryMask;
+      _ehAdvanced = false;
+    }
+    await executeSearch(query);
+  }
+
   Future<void> searchByJmCategory(String slug) async {
+    final seq = ++_searchSeq;
     _scope = SourceScope.jmcomic;
     _activeCategorySlug = slug;
+    _activeBikaCategory = '';
     _query = '';
     _jmPage = 1;
+    _bikaHasMore = false;
     _ehHasMore = false;
     _hasExecutedSearch = true;
     _isSearching = true;
@@ -244,27 +314,71 @@ class SearchViewModel extends ChangeNotifier {
         sort: _jmSort,
         page: 1,
       );
+      if (seq != _searchSeq) return;
       _results = res.items;
       _jmHasMore = res.hasMore;
       if (res.hasMore) _jmPage = 2;
     } catch (e) {
+      if (seq != _searchSeq) return;
       _error = e.toString();
       _results = [];
     } finally {
-      _isSearching = false;
-      notifyListeners();
+      if (seq == _searchSeq) {
+        _isSearching = false;
+        _safeNotify();
+      }
+    }
+  }
+
+  Future<void> searchByBikaCategory(String categoryTitle) async {
+    final seq = ++_searchSeq;
+    _scope = SourceScope.bika;
+    _activeBikaCategory = categoryTitle;
+    _activeCategorySlug = '';
+    _query = '';
+    _bikaPage = 1;
+    _jmHasMore = false;
+    _ehHasMore = false;
+    _hasExecutedSearch = true;
+    _isSearching = true;
+    _error = null;
+    _suggestions = [];
+    notifyListeners();
+
+    try {
+      final res = await deps.bikaRepo.fetchComics(
+        category: categoryTitle,
+        sort: _bikaSort,
+        page: 1,
+      );
+      if (seq != _searchSeq) return;
+      _results = res.items;
+      _bikaHasMore = res.hasMore;
+      if (res.hasMore) _bikaPage = 2;
+    } catch (e) {
+      if (seq != _searchSeq) return;
+      _error = e.toString();
+      _results = [];
+    } finally {
+      if (seq == _searchSeq) {
+        _isSearching = false;
+        _safeNotify();
+      }
     }
   }
 
   Future<void> executeSearch(String rawQuery, {bool saveHistory = true}) async {
+    final seq = ++_searchSeq;
     final q = rawQuery.trim();
     _query = q;
     _activeCategorySlug = '';
+    _activeBikaCategory = '';
     _suggestions = [];
     _hasExecutedSearch = true;
     _isSearching = true;
     _error = null;
     _jmPage = 1;
+    _bikaPage = 1;
     _ehNextCursor = null;
     notifyListeners();
 
@@ -273,18 +387,22 @@ class SearchViewModel extends ChangeNotifier {
     }
 
     try {
-      await _fetchPage(reset: true);
+      await _fetchPage(reset: true, requestSeq: seq);
     } catch (e) {
+      if (seq != _searchSeq) return;
       _error = e.toString();
       _results = [];
     } finally {
-      _isSearching = false;
-      notifyListeners();
+      if (seq == _searchSeq) {
+        _isSearching = false;
+        _safeNotify();
+      }
     }
   }
 
   Future<void> loadMore() async {
     if (_isSearching || _isLoadingMore || !hasMore) return;
+    final seq = _searchSeq;
     _isLoadingMore = true;
     notifyListeners();
 
@@ -295,27 +413,48 @@ class SearchViewModel extends ChangeNotifier {
           sort: _jmSort,
           page: _jmPage,
         );
+        if (seq != _searchSeq) return;
         _results = [..._results, ...res.items];
         _jmHasMore = res.hasMore;
         if (res.hasMore) _jmPage++;
+      } else if (_activeBikaCategory.isNotEmpty) {
+        final res = await deps.bikaRepo.fetchComics(
+          category: _activeBikaCategory,
+          sort: _bikaSort,
+          page: _bikaPage,
+        );
+        if (seq != _searchSeq) return;
+        _results = [..._results, ...res.items];
+        _bikaHasMore = res.hasMore;
+        if (res.hasMore) _bikaPage++;
       } else {
-        await _fetchPage(reset: false);
+        await _fetchPage(reset: false, requestSeq: seq);
       }
     } catch (e) {
+      if (seq != _searchSeq) return;
       _error = e.toString();
     } finally {
-      _isLoadingMore = false;
-      notifyListeners();
+      if (seq == _searchSeq) {
+        _isLoadingMore = false;
+        _safeNotify();
+      }
     }
   }
 
-  Future<void> _fetchPage({required bool reset}) async {
+  Future<void> _fetchPage({
+    required bool reset,
+    required int requestSeq,
+  }) async {
     ComicListResult? jmRes;
+    ComicListResult? bikaRes;
     ComicListResult? ehRes;
     final errors = <String>[];
 
     final runJm = (_scope == SourceScope.all || _scope == SourceScope.jmcomic) &&
         (reset || _jmHasMore);
+    final runBika = ((_scope == SourceScope.all && deps.store.isBikaLoggedIn) ||
+            _scope == SourceScope.bika) &&
+        (reset || _bikaHasMore);
     final runEh = (_scope == SourceScope.all || _scope == SourceScope.ehentai) &&
         (reset || _ehHasMore);
 
@@ -328,6 +467,22 @@ class SearchViewModel extends ChangeNotifier {
             .then((v) => jmRes = v)
             .catchError((Object e) {
               errors.add('JMComic: $e');
+              return const ComicListResult(items: []);
+            }),
+      );
+    }
+    if (runBika) {
+      futures.add(
+        (_query.isEmpty
+                ? deps.bikaRepo.fetchComics(sort: _bikaSort, page: _bikaPage)
+                : deps.bikaRepo.advancedSearch(
+                    keyword: _query,
+                    sort: _bikaSort,
+                    page: _bikaPage,
+                  ))
+            .then((v) => bikaRes = v)
+            .catchError((Object e) {
+              errors.add('Bika: $e');
               return const ComicListResult(items: []);
             }),
       );
@@ -355,10 +510,16 @@ class SearchViewModel extends ChangeNotifier {
     }
 
     await Future.wait(futures);
+    if (requestSeq != _searchSeq) return;
 
     final jmItems = jmRes?.items ?? const <ComicSummary>[];
+    final bikaItems = bikaRes?.items ?? const <ComicSummary>[];
     final ehItems = ehRes?.items ?? const <ComicSummary>[];
-    if (reset && jmItems.isEmpty && ehItems.isEmpty && errors.isNotEmpty) {
+    if (reset &&
+        jmItems.isEmpty &&
+        bikaItems.isEmpty &&
+        ehItems.isEmpty &&
+        errors.isNotEmpty) {
       throw StateError(errors.join('\n'));
     }
     if (errors.isNotEmpty) {
@@ -366,9 +527,12 @@ class SearchViewModel extends ChangeNotifier {
     }
 
     final merged = <ComicSummary>[];
-    final maxLen = jmItems.length > ehItems.length ? jmItems.length : ehItems.length;
+    var maxLen = jmItems.length;
+    if (bikaItems.length > maxLen) maxLen = bikaItems.length;
+    if (ehItems.length > maxLen) maxLen = ehItems.length;
     for (var i = 0; i < maxLen; i++) {
       if (i < jmItems.length) merged.add(jmItems[i]);
+      if (i < bikaItems.length) merged.add(bikaItems[i]);
       if (i < ehItems.length) merged.add(ehItems[i]);
     }
 
@@ -378,6 +542,13 @@ class SearchViewModel extends ChangeNotifier {
       if (_jmHasMore) _jmPage++;
     } else if (reset) {
       _jmHasMore = false;
+    }
+
+    if (runBika) {
+      _bikaHasMore = bikaRes?.hasMore ?? false;
+      if (_bikaHasMore) _bikaPage++;
+    } else if (reset) {
+      _bikaHasMore = false;
     }
 
     if (runEh) {

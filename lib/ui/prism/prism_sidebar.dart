@@ -3,6 +3,8 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 
+import '../../core/theme/md3_tokens.dart';
+
 const double _compactWidth = 68.0;
 const double _expandedWidth = 220.0;
 const double _itemHeight = 44.0;
@@ -11,8 +13,6 @@ const double _sideInset = 10.0;
 const double _iconBoxWidth = 48.0;
 const double _indicatorWidth = 3.0;
 const double _indicatorHeight = 18.0;
-const Duration _expandDuration = Duration(milliseconds: 250);
-const Duration _indicatorDuration = Duration(milliseconds: 320);
 
 class PrismSidebarDestination {
   const PrismSidebarDestination({
@@ -58,22 +58,23 @@ class PrismSidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final reducedMotion = MediaQuery.disableAnimationsOf(context);
-    final duration = reducedMotion ? Duration.zero : _expandDuration;
+    final duration = MD3Motion.resolveDuration(context, MD3Duration.medium1);
+    final curve = MD3Motion.resolveCurve(context, MD3Easing.standard);
 
     return SafeArea(
       right: false,
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(end: expanded ? 1.0 : 0.0),
         duration: duration,
-        curve: Easing.standard,
+        curve: curve,
         builder: (context, progress, _) {
           final width = lerpDouble(_compactWidth, _expandedWidth, progress)!;
           final labelOpacity = ((progress - 0.35) / 0.65).clamp(0.0, 1.0);
           final rowWidth = _expandedWidth - _sideInset * 2;
 
           return Material(
-            color: cs.surfaceContainerLow,
+            color: MD3SurfaceLevel.level1.resolve(cs),
+            surfaceTintColor: Colors.transparent,
             child: SizedBox(
               width: width,
               child: Column(
@@ -81,11 +82,11 @@ class PrismSidebar extends StatelessWidget {
                 children: [
                   // Top Header: Toggle Button & Brand Mark
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
                       _sideInset,
-                      10,
+                      MD3Spacing.space125,
                       _sideInset,
-                      8,
+                      MD3Spacing.space100,
                     ),
                     child: SizedBox(
                       height: _itemHeight,
@@ -188,21 +189,21 @@ class PrismSidebar extends StatelessWidget {
                   // Bottom Footer Slot (single quick Dark/Light toggle)
                   if (footerBuilder != null)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
                         _sideInset,
-                        8,
+                        MD3Spacing.space100,
                         _sideInset,
-                        14,
+                        MD3Spacing.space175,
                       ),
                       child: footerBuilder!(context, progress),
                     )
                   else if (footer != null)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
                         _sideInset,
-                        8,
+                        MD3Spacing.space100,
                         _sideInset,
-                        14,
+                        MD3Spacing.space175,
                       ),
                       child: footer!,
                     ),
@@ -340,7 +341,7 @@ class _StretchingSelectionIndicatorState
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: _indicatorDuration,
+    duration: MD3Duration.medium2,
     value: 1,
   );
   late int _from = widget.index;
@@ -375,8 +376,9 @@ class _StretchingSelectionIndicatorState
         final t = _controller.value;
         final from = _topOf(_from);
         final to = _topOf(widget.index);
-        final lead = Curves.easeOutCubic.transform(math.min(1.0, t / 0.6));
-        final trail = Curves.easeInOutCubic.transform(
+        final lead =
+            MD3Easing.emphasizedDecelerate.transform(math.min(1.0, t / 0.6));
+        final trail = MD3Easing.standard.transform(
           math.max(0.0, (t - 0.35) / 0.65),
         );
         final (top, bottom) = to >= from
@@ -388,10 +390,12 @@ class _StretchingSelectionIndicatorState
           width: _indicatorWidth,
           height: bottom - top + _indicatorHeight,
           child: IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: widget.color,
-                borderRadius: BorderRadius.circular(999),
+            child: RepaintBoundary(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: widget.color,
+                  borderRadius: BorderRadius.circular(999),
+                ),
               ),
             ),
           ),

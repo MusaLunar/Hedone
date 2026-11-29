@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/md3_tokens.dart';
 import 'prism_motion.dart';
 
 /// Ported from FlClash / `prism_ui/lib/segmented_control.dart`.
 ///
 /// Full-capsule sliding pill segmented control (`AnimatedAlign` thumb +
-/// `AnimatedDefaultTextStyle` label transition).
+/// `AnimatedDefaultTextStyle` label transition) with RepaintBoundary thumb isolation.
 class PrismSegmentedControl<T> extends StatelessWidget {
   const PrismSegmentedControl({
     super.key,
@@ -27,25 +28,32 @@ class PrismSegmentedControl<T> extends StatelessWidget {
     final cs = theme.colorScheme;
     final count = segments.length;
     final index = segments.indexWhere((s) => s.$1 == value);
-    final reducedMotion = MediaQuery.disableAnimationsOf(context);
-    final thumbDuration =
-        reducedMotion ? Duration.zero : const Duration(milliseconds: 250);
-    final textDuration =
-        reducedMotion ? Duration.zero : const Duration(milliseconds: 200);
+    final thumbDuration = MD3Motion.resolveDuration(context, MD3Duration.medium1);
+    final thumbCurve =
+        MD3Motion.resolveCurve(context, MD3Easing.emphasizedDecelerate);
+    final textDuration = MD3Motion.resolveDuration(context, MD3Duration.short4);
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final effectiveHeight =
+        _height + (textScale - 1.0).clamp(0.0, 1.5) * 14.0;
 
     return Container(
-      height: _height,
-      padding: const EdgeInsets.all(_inset),
+      height: effectiveHeight,
+      padding: const EdgeInsetsDirectional.all(_inset),
       decoration: ShapeDecoration(
-        color: cs.surfaceContainerHigh,
-        shape: const StadiumBorder(),
+        color: MD3SurfaceLevel.level3.resolve(cs),
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: cs.outlineVariant.withValues(alpha: 0.45),
+            width: 0.8,
+          ),
+        ),
       ),
       child: Stack(
         children: [
           if (index >= 0)
             AnimatedAlign(
               duration: thumbDuration,
-              curve: Curves.easeOutCubic,
+              curve: thumbCurve,
               alignment: AlignmentDirectional(
                 count <= 1 ? 0 : index * 2 / (count - 1) - 1,
                 0,
@@ -53,17 +61,19 @@ class PrismSegmentedControl<T> extends StatelessWidget {
               child: FractionallySizedBox(
                 widthFactor: count > 0 ? 1 / count : 1,
                 heightFactor: 1,
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: cs.primary,
-                    shape: const StadiumBorder(),
-                    shadows: [
-                      BoxShadow(
-                        color: cs.primary.withValues(alpha: 0.20),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
+                child: RepaintBoundary(
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: cs.primary,
+                      shape: const StadiumBorder(),
+                      shadows: [
+                        BoxShadow(
+                          color: cs.primary.withValues(alpha: 0.20),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -83,23 +93,31 @@ class PrismSegmentedControl<T> extends StatelessWidget {
                         customBorder: const StadiumBorder(),
                         onTap: option == value ? null : () => onChanged(option),
                         child: Center(
-                          child: AnimatedDefaultTextStyle(
-                            duration: textDuration,
-                            curve: Curves.easeOutCubic,
-                            style: (theme.textTheme.labelLarge ??
-                                    const TextStyle())
-                                .copyWith(
-                              color: option == value
-                                  ? cs.onPrimary
-                                  : cs.onSurfaceVariant,
-                              fontWeight: option == value
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.symmetric(
+                              horizontal: MD3Spacing.space75,
                             ),
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            child: AnimatedDefaultTextStyle(
+                              duration: textDuration,
+                              curve: thumbCurve,
+                              style: (theme.textTheme.labelLarge ??
+                                      const TextStyle())
+                                  .copyWith(
+                                color: option == value
+                                    ? cs.onPrimary
+                                    : cs.onSurfaceVariant,
+                                fontWeight: option == value
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                ),
+                              ),
                             ),
                           ),
                         ),

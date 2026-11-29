@@ -1,15 +1,18 @@
 /// Supported comic data sources in Hedone.
 enum ComicSource {
   jmcomic,
+  bika,
   ehentai;
 
   String get displayName => switch (this) {
     ComicSource.jmcomic => 'JMComic',
+    ComicSource.bika => '哔咔',
     ComicSource.ehentai => 'E-Hentai',
   };
 
   String get shortLabel => switch (this) {
     ComicSource.jmcomic => 'JM',
+    ComicSource.bika => 'Bika',
     ComicSource.ehentai => 'EH',
   };
 
@@ -25,11 +28,13 @@ enum ComicSource {
 enum SourceScope {
   all,
   jmcomic,
+  bika,
   ehentai;
 
   String get label => switch (this) {
-    SourceScope.all => '双源聚合',
+    SourceScope.all => '多源聚合',
     SourceScope.jmcomic => 'JMComic',
+    SourceScope.bika => 'Bika',
     SourceScope.ehentai => 'E-Hentai',
   };
 }

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/md3_tokens.dart';
+import '../prism/aura_components.dart';
 
-/// M3 Section header aligned to the 4dp spacing grid (`07-Development-Rules/android-ui-rules.md`).
+/// M3 Section header aligned to the 4dp spacing grid.
 class Md3SectionHeader extends StatelessWidget {
   const Md3SectionHeader(
     this.title, {
@@ -17,11 +18,11 @@ class Md3SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        Md3Spacing.s4,
-        Md3Spacing.s16,
-        Md3Spacing.s4,
-        Md3Spacing.s8,
+      padding: const EdgeInsetsDirectional.fromSTEB(
+        MD3Spacing.space50,
+        MD3Spacing.space200,
+        MD3Spacing.space50,
+        MD3Spacing.space100,
       ),
       child: Row(
         children: [
@@ -41,8 +42,7 @@ class Md3SectionHeader extends StatelessWidget {
   }
 }
 
-/// M3 Expressive segmented list group (`02-Components/lists.md`).
-/// Uses 16dp outer / 4dp inner corners with 2dp vertical gaps instead of repetitive dividers.
+/// M3 Expressive segmented list group delegating to [MotionListSection].
 class Md3SegmentedListGroup extends StatelessWidget {
   const Md3SegmentedListGroup({
     super.key,
@@ -53,32 +53,11 @@ class Md3SegmentedListGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (children.isEmpty) return const SizedBox.shrink();
-    final cs = Theme.of(context).colorScheme;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < children.length; i++) ...[
-          if (i > 0) const SizedBox(height: Md3Spacing.s2),
-          Material(
-            color: cs.surfaceContainerLow,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: Md3Shapes.segmentedItem(i, children.length),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 56),
-              child: children[i],
-            ),
-          ),
-        ],
-      ],
-    );
+    return MotionListSection(children: children);
   }
 }
 
-/// Standard M3 list tile adhering to 16dp leading / 24dp trailing padding (`02-Components/lists.md:82-94`).
+/// Standard M3 list tile adhering to 16dp leading / 24dp trailing directional padding.
 class Md3ListTile extends StatelessWidget {
   const Md3ListTile({
     super.key,
@@ -104,11 +83,11 @@ class Md3ListTile extends StatelessWidget {
       selected: selected,
       selectedTileColor: cs.primaryContainer,
       selectedColor: cs.onPrimaryContainer,
-      contentPadding: const EdgeInsets.only(
-        left: Md3Spacing.s16,
-        right: Md3Spacing.s24,
-        top: Md3Spacing.s4,
-        bottom: Md3Spacing.s4,
+      contentPadding: const EdgeInsetsDirectional.only(
+        start: MD3Spacing.space200,
+        end: MD3Spacing.space300,
+        top: MD3Spacing.space50,
+        bottom: MD3Spacing.space50,
       ),
       leading: leading,
       title: title,
